@@ -1,6 +1,7 @@
 #include "SChunkNamesPanel.h"
 #include "AEWModdingSettings.h"
 #include "AEWPackaging.h"
+#include "AEWStandalone.h"
 #include "AEWToolUI.h"
 #include "AssetRegistryModule.h"
 #include "Engine/PrimaryAssetLabel.h"
@@ -168,7 +169,15 @@ void SChunkNamesPanel::Construct(const FArguments& InArgs)
 		[
 			AEWToolUI::MakePrimaryButton(LOCTEXT("Package", "Package Project"),
 				LOCTEXT("PackageTip", "Package for Windows (64-bit)."),
-				[this]() { Save(); AEWPackaging::PackageProject(); })
+				[this]() { Save(); AEWPackaging::PackageProject(); },
+				TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([]() { return !AEWStandalone::IsRunning(); })))
+		]
+		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
+		[
+			AEWToolUI::MakeDangerButton(LOCTEXT("StopStandalone", "Stop Packaging"),
+				LOCTEXT("StopStandaloneTip", "Stop after the current step and put the tables back. Cancel Unreal's packaging task too if it's still going."),
+				[]() { AEWStandalone::Stop(); },
+				TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([]() { return AEWStandalone::IsRunning(); })))
 		]
 
 		+ SHorizontalBox::Slot().FillWidth(1.f)
@@ -286,6 +295,29 @@ void SChunkNamesPanel::Construct(const FArguments& InArgs)
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
 							AEWToolUI::MakeButton(LOCTEXT("Browse", "..."), LOCTEXT("BrowseTip", "Choose a folder."), [this]() { BrowseFolder(); })
+						])
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					AEWToolUI::MakeRow(LOCTEXT("Essentials", "Essentials"),
+						AEWToolUI::MakeButton(LOCTEXT("EssentialsButton", "Package Default Essentials..."),
+							LOCTEXT("EssentialsButtonTip", "One cook of Essentials_P: every extended data table in the project, changed or not (composite, _Original and _New), the _New tables with only the rows of the Essential Mods (see the settings below), and those mods' assets. Not part of Package Project."),
+							[this]() { Save(); AEWStandalone::PackageEssentials(); },
+							TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([]() { return !AEWStandalone::IsRunning(); }))))
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					AEWToolUI::MakeRow(LOCTEXT("Mode", "Packaging"),
+						SNew(SCheckBox)
+						.IsChecked_Lambda([]() { return AEWPackaging::Settings()->bPackageStandalone ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+						.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
+						{
+							GetMutableDefault<UAEWModdingSettings>()->bPackageStandalone = State == ECheckBoxState::Checked;
+							Save();
+						})
+						.ToolTipText(LOCTEXT("StandaloneModeTip", "Each mod is cooked on its own; its zip gets a DataTables_P with only the tables and enums it changes, for the Table Merger. One cook per mod with rows. Off = one combined build: Essentials_P with every row, and the other mods' paks."))
+						[
+							SNew(STextBlock).Text(LOCTEXT("StandaloneModeText", "Package each mod on its own"))
 						])
 				]
 				+ SVerticalBox::Slot().AutoHeight()
@@ -585,6 +617,10 @@ void SChunkNamesPanel::AddLog(const FString& Line)
 
 FText SChunkNamesPanel::GetStatusText() const
 {
+	if (AEWStandalone::IsRunning())
+	{
+		return AEWStandalone::Status();
+	}
 	int32 Named = 0;
 	for (const TSharedPtr<FChunkNameItem>& Item : AllItems)
 	{
@@ -599,8 +635,9 @@ FText SChunkNamesPanel::GetStatusText() const
 	{
 		Cooked += ChunkCookState(*Item) != ECheckBoxState::Unchecked ? 1 : 0;
 	}
-	return FText::FromString(FString::Printf(TEXT("%d chunks, %d cooked, %d named    Output: %s    After packaging: %s"),
-		AllItems.Num(), Cooked, Named, *Folder, After));
+	return FText::FromString(FString::Printf(TEXT("%d chunks, %d cooked, %d named    Output: %s    %s    After packaging: %s"),
+		AllItems.Num(), Cooked, Named, *Folder, AEWPackaging::Settings()->bPackageStandalone ? TEXT("Each mod on its own") : TEXT("Combined build"),
+		AEWPackaging::Settings()->bPackageStandalone ? (bArchive ? TEXT("rename and archive") : TEXT("rename")) : After));
 }
 
 TSharedRef<ITableRow> SChunkNamesPanel::OnGenerateRow(TSharedPtr<FChunkNameItem> Item, const TSharedRef<STableViewBase>& Owner)

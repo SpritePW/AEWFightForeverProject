@@ -229,6 +229,85 @@ namespace AcbCore
 		return Document;
 	}
 
+	std::unique_ptr<AcbDocument> AcbDocument::CreateSheet(const std::string& TemplatePath, const std::string& Name, bool bStreaming,
+		const std::array<uint8_t, 16>& Guid)
+	{
+		if (Name.empty() || SanitizeCueName(Name) != Name)
+		{
+			throw AcbError("Cue sheet name '" + Name + "': use only letters, digits and _");
+		}
+		std::unique_ptr<AcbDocument> Document = Load(TemplatePath);
+		if (NormalizePath(Document->CueSheetName()) == NormalizePath(Name))
+		{
+			throw AcbError("The new cue sheet needs another name than " + Document->CueSheetName());
+		}
+		if (bStreaming && !Document->SupportsStreamingAwb())
+		{
+			throw AcbError(Document->CueSheetName() + " keeps its audio in the .acb, so a sheet based on it can't use an .awb");
+		}
+
+		std::vector<size_t> All(Document->CueCount());
+		for (size_t Index = 0; Index < All.size(); ++Index)
+		{
+			All[Index] = Index;
+		}
+		Document->DeleteCues(All);
+		const CleanupResult Removed = Document->RemoveUnusedData();
+		if (!Removed.Skipped.empty())
+		{
+			throw AcbError("Can't base a cue sheet on " + Document->CueSheetName() + ": " + Removed.Skipped);
+		}
+
+		UtfTable& Root = *Document->HeaderTable;
+		if (Root.HasColumn("Name"))
+		{
+			Root.SetString(0, "Name", Name);
+		}
+		if (Root.HasColumn("AcbGuid"))
+		{
+			Root.SetBytes(0, "AcbGuid", std::vector<uint8_t>(Guid.begin(), Guid.end()));
+		}
+		if (Root.HasColumn(HeaderAwbFile))
+		{
+			Root.SetBytes(0, HeaderAwbFile, {});
+		}
+		if (Root.HasColumn(HeaderStreamAwbTocWork))
+		{
+			Root.SetBytes(0, HeaderStreamAwbTocWork, {});
+		}
+		if (bStreaming)
+		{
+			Document->StreamAwbArchive = std::make_shared<Afs2Archive>();
+			Document->bStreamAwbModified = true;
+			Document->bNewStreamAwb = true;
+			UtfTable& Hash = Document->Require(HeaderStreamAwbHash);
+			if (Hash.HasColumn("Name"))
+			{
+				Hash.SetString(0, "Name", Name);
+			}
+		}
+		else
+		{
+			if (Root.HasColumn(HeaderStreamAwbHeader))
+			{
+				Root.SetBytes(0, HeaderStreamAwbHeader, {});
+			}
+			if (Root.HasColumn(HeaderStreamAwbHash))
+			{
+				Root.SetBytes(0, HeaderStreamAwbHash, std::vector<uint8_t>(16, 0));
+			}
+		}
+		Document->bMemoryAwbModified = false;
+		return Document;
+	}
+
+	bool AcbDocument::SupportsStreamingAwb() const
+	{
+		const UtfTable* Copy = FindTable(HeaderStreamAwbHeader);
+		const UtfTable* Hash = FindTable(HeaderStreamAwbHash);
+		return Copy && Copy->RowCount() == 1 && Copy->HasColumn("Header") && Hash && Hash->RowCount() >= 1 && Hash->HasColumn("Hash");
+	}
+
 	UtfTable* AcbDocument::FindTable(const std::string& HeaderColumn) const
 	{
 		if (!HeaderTable->HasColumn(HeaderColumn))
@@ -956,6 +1035,36 @@ namespace AcbCore
 		return Settings;
 	}
 
+	uint16_t AcbDocument::TakeCommandRow(const AcbDocument& Other, const std::string& HeaderColumn, uint16_t Index)
+	{
+		const UtfTable* Theirs = Other.FindTable(HeaderColumn);
+		if (!Theirs || Index >= Theirs->RowCount())
+		{
+			return Index;
+		}
+		const std::vector<uint8_t> Wanted = Theirs->GetBytes(Index, "Command");
+		UtfTable& Mine = Require(HeaderColumn);
+		if (Index < Mine.RowCount() && Mine.GetBytes(Index, "Command") == Wanted)
+		{
+			return Index;
+		}
+		return CheckU16(FindOrAddCommandRow(Mine, Wanted, "Command"), "Command");
+	}
+
+	AcbDocument::ChainSettings AcbDocument::TakeChainSettings(const CueSpec& Cue, const std::string& Category, const TrackOptions& Options)
+	{
+		if (!Cue.TemplateDocument || Cue.TemplateDocument == this)
+		{
+			return ResolveChainSettings(Category, Cue.TemplateCue, Options);
+		}
+		ChainSettings Settings = Cue.TemplateDocument->ResolveChainSettings(std::string(), Cue.TemplateCue, TrackOptions());
+		Settings.SequenceCommand = Category.empty()
+			? TakeCommandRow(*Cue.TemplateDocument, HeaderSequenceCommand, Settings.SequenceCommand) : SequenceCommandIndexForCategory(Category);
+		Settings.TrackCommand = TakeCommandRow(*Cue.TemplateDocument, HeaderTrackCommand, Settings.TrackCommand);
+		Settings.SynthCommand = TakeCommandRow(*Cue.TemplateDocument, HeaderSynthCommand, Settings.SynthCommand);
+		return Settings;
+	}
+
 	uint32_t AcbDocument::ComputeLengthMs(size_t WaveformIndex) const
 	{
 		const UtfTable& Waveforms = Require(HeaderWaveform);
@@ -1029,13 +1138,19 @@ namespace AcbCore
 	}
 
 	uint32_t AcbDocument::AppendCueRow(const std::string& Name, CueReferenceType Type, size_t ReferenceIndex, uint32_t Length,
-		size_t NumWaveforms, std::optional<size_t> TemplateCue)
+		size_t NumWaveforms, std::optional<size_t> TemplateCue, const AcbDocument* TemplateDocument)
 	{
 		const uint32_t Id = NextCueId();
 		UtfTable& Cues = Require(HeaderCue);
-		if (TemplateCue)
+		const UtfTable& Source = TemplateDocument ? TemplateDocument->Require(HeaderCue) : Cues;
+		bool bSameColumns = Source.Columns.size() == Cues.Columns.size();
+		for (size_t Column = 0; bSameColumns && Column < Cues.Columns.size(); ++Column)
 		{
-			Cues.InsertRow(Cues.RowCount(), Cues.Rows[*TemplateCue]);
+			bSameColumns = Source.Columns[Column].Name == Cues.Columns[Column].Name && Source.Columns[Column].Type == Cues.Columns[Column].Type;
+		}
+		if (TemplateCue && bSameColumns)
+		{
+			Cues.InsertRow(Cues.RowCount(), Source.Rows[*TemplateCue]);
 			const size_t Row = Cues.RowCount() - 1;
 			Cues.SetUnsigned(Row, "CueId", Id);
 			Cues.SetUnsigned(Row, "ReferenceType", uint8_t(Type));
@@ -1094,7 +1209,7 @@ namespace AcbCore
 			{
 				throw AcbError("Cue name '" + Cue.Name + "' is listed twice");
 			}
-			Settings.push_back(ResolveChainSettings(Cue.Category.empty() ? Options.Category : Cue.Category, Cue.TemplateCue, Options));
+			Settings.push_back(TakeChainSettings(Cue, Cue.Category.empty() ? Options.Category : Cue.Category, Options));
 		}
 		const std::vector<size_t> Waveforms = AddAudioFiles(AudioPaths, Options);
 		uint32_t Longest = 0;
@@ -1114,11 +1229,13 @@ namespace AcbCore
 			const uint8_t Type = Waveforms.size() > 1 ? uint8_t(Options.Variations) : S.SingleTrackType;
 			const size_t Sequence = AddSequence(Tracks, S.SequenceCommand, Type);
 			uint32_t Length = Longest;
-			if (Cues[Index].TemplateCue && CueLength(*Cues[Index].TemplateCue) == 0xFFFFFFFFu)
+			const AcbDocument& Template = Cues[Index].TemplateDocument ? *Cues[Index].TemplateDocument : *this;
+			if (Cues[Index].TemplateCue && Template.CueLength(*Cues[Index].TemplateCue) == 0xFFFFFFFFu)
 			{
 				Length = 0xFFFFFFFFu;
 			}
-			Ids.push_back(AppendCueRow(Cues[Index].Name, CueReferenceType::Sequence, Sequence, Length, Waveforms.size(), Cues[Index].TemplateCue));
+			Ids.push_back(AppendCueRow(Cues[Index].Name, CueReferenceType::Sequence, Sequence, Length, Waveforms.size(),
+				Cues[Index].TemplateCue, Cues[Index].TemplateDocument));
 		}
 		return Ids;
 	}
@@ -2255,7 +2372,7 @@ namespace AcbCore
 		{
 			const UtfData& Work = HeaderTable->Get(0, HeaderStreamAwbTocWork).Data;
 			const uint64_t OldSize = Work.IsEmpty() ? 0 : UtfDataWriteSize(Work);
-			if (OldSize > 0 && OldSize == uint64_t(StreamAwbLoadedCount) * TocWorkBytesPerEntry && StreamAwbArchive)
+			if (StreamAwbArchive && (bNewStreamAwb || (OldSize > 0 && OldSize == uint64_t(StreamAwbLoadedCount) * TocWorkBytesPerEntry)))
 			{
 				HeaderTable->SetBytes(0, HeaderStreamAwbTocWork,
 					std::vector<uint8_t>(StreamAwbArchive->Entries.size() * TocWorkBytesPerEntry, 0));

@@ -1,5 +1,7 @@
 #include "AEWPackaging.h"
+#include "AEWDummies.h"
 #include "AEWModdingSettings.h"
+#include "AEWStandalone.h"
 #include "AssetRegistryModule.h"
 #include "Engine/PrimaryAssetLabel.h"
 #include "FileUtilities/ZipArchiveWriter.h"
@@ -129,7 +131,12 @@ namespace AEWPackaging
 		IFileManager::Get().FindFilesRecursive(Found, *Root, TEXT("pakchunk*"), true, false);
 		FString PaksDir;
 		FDateTime Newest = FDateTime::MinValue();
-		const FString SkipDir = FPaths::ConvertRelativePathToFull(Skip);
+		FString SkipDir = FPaths::ConvertRelativePathToFull(Skip);
+		const FString RootDir = FPaths::ConvertRelativePathToFull(Root);
+		if (!SkipDir.IsEmpty() && (FPaths::IsSamePath(RootDir, SkipDir) || FPaths::IsUnderDirectory(RootDir, SkipDir)))
+		{
+			SkipDir.Reset();
+		}
 		for (const FString& File : Found)
 		{
 			int32 Chunk = 0;
@@ -148,19 +155,19 @@ namespace AEWPackaging
 		return PaksDir;
 	}
 
-	int32 ProcessLastPackage(TArray<FString>& Log)
+	bool FindLastPackagePaks(FString& OutPaksDir, FString& OutArchiveDir, bool& bOutMove, TArray<FString>& Log)
 	{
 		const FString UatLog = UatLogPath();
 		if (!UatLogShowsSuccess(UatLog))
 		{
 			Log.Add(TEXT("No successful packaging run found in ") + UatLog);
-			return -1;
+			return false;
 		}
 		FString Text;
 		if (!FFileHelper::LoadFileToString(Text, *UatLog, FFileHelper::EHashOptions::None, FILEREAD_AllowWrite))
 		{
 			Log.Add(TEXT("Could not read ") + UatLog);
-			return -1;
+			return false;
 		}
 		FString FirstLine = Text.Left(4000);
 		FirstLine.ReplaceInline(TEXT("\\"), TEXT("/"));
@@ -168,7 +175,7 @@ namespace AEWPackaging
 		if (!FirstLine.Contains(TEXT("BuildCookRun")) || !FirstLine.Contains(Project, ESearchCase::IgnoreCase))
 		{
 			Log.Add(TEXT("The last packaging run wasn't for this project."));
-			return -1;
+			return false;
 		}
 		FString StageDir = ValueAfter(Text, TEXT("BaseStageDirectory="));
 		const FString ArchiveDir = ValueAfter(Text, TEXT("BaseArchiveDirectory="));
@@ -177,7 +184,14 @@ namespace AEWPackaging
 			StageDir = FPaths::ProjectSavedDir() / TEXT("StagedBuilds");
 		}
 		const FString OutDir = OutputFolderFor(ArchiveDir);
-		FString PaksDir = ArchiveDir.IsEmpty() ? FString() : NewestPaksFolder(ArchiveDir, OutDir);
+		FString PaksDir;
+		if (!ArchiveDir.IsEmpty())
+		{
+			const FString Standard = FPaths::ConvertRelativePathToFull(ArchiveDir / TEXT("WindowsNoEditor") / FApp::GetProjectName() / TEXT("Content") / TEXT("Paks"));
+			TArray<FString> Chunks;
+			IFileManager::Get().FindFiles(Chunks, *(Standard / TEXT("pakchunk*")), true, false);
+			PaksDir = Chunks.Num() > 0 ? Standard : NewestPaksFolder(ArchiveDir, OutDir);
+		}
 		const bool bMove = !PaksDir.IsEmpty();
 		if (!bMove)
 		{
@@ -186,9 +200,204 @@ namespace AEWPackaging
 		if (PaksDir.IsEmpty())
 		{
 			Log.Add(TEXT("No pakchunk files found under ") + (ArchiveDir.IsEmpty() ? StageDir : ArchiveDir));
+			return false;
+		}
+		OutPaksDir = PaksDir;
+		OutArchiveDir = ArchiveDir;
+		bOutMove = bMove;
+		return true;
+	}
+
+	int32 ProcessLastPackage(TArray<FString>& Log)
+	{
+		FString PaksDir;
+		FString ArchiveDir;
+		bool bMove = false;
+		if (!FindLastPackagePaks(PaksDir, ArchiveDir, bMove, Log))
+		{
 			return -1;
 		}
 		return ProcessPackagedChunks(PaksDir, ArchiveDir, Log, bMove);
+	}
+
+	static bool WriteZip(const FString& ZipPath, const TArray<FString>& Members, TArray<FString>& Log)
+	{
+		IFileManager& FM = IFileManager::Get();
+		FM.Delete(*ZipPath, false, true, true);
+		IFileHandle* Handle = FPlatformFileManager::Get().GetPlatformFile().OpenWrite(*ZipPath);
+		if (!Handle)
+		{
+			Log.Add(TEXT("warning: could not write ") + ZipPath);
+			return false;
+		}
+		bool bAll = true;
+		{
+			FZipArchiveWriter Zip(Handle);
+			for (const FString& Member : Members)
+			{
+				TArray<uint8> Data;
+				if (FFileHelper::LoadFileToArray(Data, *Member))
+				{
+					Zip.AddFile(FPaths::GetCleanFilename(Member), Data, FM.GetTimeStamp(*Member));
+				}
+				else
+				{
+					bAll = false;
+					Log.Add(TEXT("warning: could not read ") + Member);
+				}
+			}
+		}
+		return bAll;
+	}
+
+	// README.txt for a mod's zip: which files go into the game, and that the tables pak doesn't.
+	static FString ModReadme(const FString& Mod, const TArray<FString>& Paks, const FString& TablesPak)
+	{
+		TArray<FString> Lines;
+		Lines.Add(Mod);
+		Lines.Add(FString());
+		Lines.Add(FString::Printf(TEXT("DO NOT put %s in your ~mods folder."), *TablesPak));
+		Lines.Add(TEXT("It replaces whole game tables, so other mods stop working."));
+		Lines.Add(FString());
+		Lines.Add(TEXT("How to install:"));
+		int32 Step = 1;
+		if (Paks.Num() > 0)
+		{
+			Lines.Add(FString::Printf(TEXT("%d. Copy these files to AEWFightForever\\Content\\Paks\\~mods:"), Step++));
+			for (const FString& Pak : Paks)
+			{
+				Lines.Add(TEXT("     ") + Pak);
+			}
+		}
+		Lines.Add(FString::Printf(TEXT("%d. In AEW Table Merger, choose Add mods and pick this zip."), Step++));
+		Lines.Add(FString::Printf(TEXT("%d. Import the mod's rows, then choose Build %s."), Step++, *EssentialsPak()));
+		return FString::Join(Lines, TEXT("\r\n")) + TEXT("\r\n");
+	}
+
+	int32 ProcessStandaloneChunks(const FString& PaksFolder, const FString& OutDir, const FString& ZipName, const TArray<int32>& ModChunks, const FString& TablesPak, const FDateTime& NotBefore, TArray<FString>& Log, bool bMove)
+	{
+		const UAEWModdingSettings* S = Settings();
+		IFileManager& FM = IFileManager::Get();
+
+		TMap<int32, FString> Names;
+		if (!TablesPak.IsEmpty())
+		{
+			Names.Add(EssentialsChunk(), TablesPak);
+		}
+		for (const int32 Chunk : ModChunks)
+		{
+			FString Name;
+			for (const FAEWChunkOutput& Out : S->ChunkOutputs)
+			{
+				if (Out.ChunkId == Chunk)
+				{
+					Name = CleanName(Out.Name);
+				}
+			}
+			if (Name.IsEmpty())
+			{
+				Name = FString::Printf(TEXT("pakchunk%d-WindowsNoEditor"), Chunk);
+			}
+			else if (!Name.EndsWith(TEXT("_P")))
+			{
+				Name += TEXT("_P");
+			}
+			Names.Add(Chunk, Name);
+		}
+
+		const FString Stage = OutDir / ZipName;
+		FM.DeleteDirectory(*Stage, false, true);
+		FM.MakeDirectory(*Stage, true);
+
+		TArray<FString> Files;
+		FM.FindFiles(Files, *(PaksFolder / TEXT("pakchunk*")), true, false);
+		TArray<FString> Members;
+		TSet<int32> Found;
+		for (const FString& File : Files)
+		{
+			int32 Chunk = 0;
+			const FString* Name = ParseChunkFile(File, Chunk) ? Names.Find(Chunk) : nullptr;
+			if (!Name)
+			{
+				continue;
+			}
+			const FString Source = PaksFolder / File;
+			if (FM.GetTimeStamp(*Source) < NotBefore)
+			{
+				continue;
+			}
+			const FString Target = Stage / *Name + TEXT(".") + FPaths::GetExtension(File);
+			const bool bOk = bMove ? FM.Move(*Target, *Source, true, true) : FM.Copy(*Target, *Source, true, true) == COPY_OK;
+			if (!bOk)
+			{
+				Log.Add(FString::Printf(TEXT("warning: could not %s %s to %s"), bMove ? TEXT("move") : TEXT("copy"), *File, *Target));
+				continue;
+			}
+			Members.Add(Target);
+			Found.Add(Chunk);
+		}
+		for (const TPair<int32, FString>& Pair : Names)
+		{
+			if (Found.Contains(Pair.Key))
+			{
+				continue;
+			}
+			if (Pair.Key == EssentialsChunk())
+			{
+				Log.Add(FString::Printf(TEXT("No %s: none of its tables were needed."), *Pair.Value));
+			}
+			else
+			{
+				Log.Add(FString::Printf(TEXT("warning: no new pakchunk%d (%s) in %s"), Pair.Key, *Pair.Value, *PaksFolder));
+			}
+		}
+		if (Members.Num() == 0)
+		{
+			FM.DeleteDirectory(*Stage, false, true);
+			return 0;
+		}
+		Members.Sort();
+		if (Found.Contains(EssentialsChunk()) && TablesPak != EssentialsPak())
+		{
+			TArray<FString> Paks;
+			for (const FString& Member : Members)
+			{
+				if (FPaths::GetBaseFilename(Member) != TablesPak)
+				{
+					Paks.Add(FPaths::GetCleanFilename(Member));
+				}
+			}
+			const FString Readme = Stage / TEXT("README.txt");
+			if (FFileHelper::SaveStringToFile(ModReadme(ZipName, Paks, TablesPak), *Readme, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+			{
+				Members.Add(Readme);
+			}
+			else
+			{
+				Log.Add(TEXT("warning: could not write ") + Readme);
+			}
+		}
+		TArray<FString> Short;
+		for (const FString& Member : Members)
+		{
+			Short.Add(FPaths::GetCleanFilename(Member));
+		}
+		if (!S->bArchivePackagedChunks)
+		{
+			Log.Add(FString::Printf(TEXT("%s: %s"), *Stage, *FString::Join(Short, TEXT(", "))));
+			return Members.Num();
+		}
+		const FString ZipPath = OutDir / ZipName + TEXT(".zip");
+		if (WriteZip(ZipPath, Members, Log))
+		{
+			FM.DeleteDirectory(*Stage, false, true);
+			Log.Add(FString::Printf(TEXT("%s.zip: %s"), *ZipName, *FString::Join(Short, TEXT(", "))));
+		}
+		else
+		{
+			Log.Add(FString::Printf(TEXT("Files left in %s: %s"), *Stage, *FString::Join(Short, TEXT(", "))));
+		}
+		return Members.Num();
 	}
 
 	static TSet<int32> ChunksNotCooked()
@@ -235,6 +444,12 @@ namespace AEWPackaging
 				Names.Add(Out.ChunkId, &Out);
 			}
 		}
+
+		FAEWChunkOutput Essentials;
+		Essentials.ChunkId = EssentialsChunk();
+		Essentials.Name = EssentialsPak();
+		Essentials.Zip = Essentials.Name.LeftChop(2);
+		Names.Add(Essentials.ChunkId, &Essentials);
 
 		const TSet<int32> Skip = ChunksNotCooked();
 		TSet<int32> Skipped;
@@ -351,19 +566,8 @@ namespace AEWPackaging
 		return Done.Num();
 	}
 
-	bool PackageProject()
+	bool ChoosePackageFolder(FString& OutFolder)
 	{
-		const FText Title = LOCTEXT("PackageTitle", "Package Project");
-		if (GEditor && GEditor->PlayWorld)
-		{
-			FMessageDialog::Open(EAppMsgType::Ok, LOCTEXT("PackagePIE", "Stop Play In Editor first."), &Title);
-			return false;
-		}
-		if (!FEditorFileUtils::SaveDirtyPackages(true, true, true, false, false, false))
-		{
-			return false;
-		}
-
 		UProjectPackagingSettings* PS = GetMutableDefault<UProjectPackagingSettings>();
 		if (PS->StagingDirectory.Path.IsEmpty())
 		{
@@ -379,17 +583,61 @@ namespace AEWPackaging
 		{
 			Parent = FSlateApplication::Get().FindBestParentWindowHandleForDialogs(nullptr);
 		}
-		FString Folder;
-		if (!Desktop->OpenDirectoryDialog(Parent, LOCTEXT("PackageFolder", "Package project...").ToString(), PS->StagingDirectory.Path, Folder))
+		return Desktop->OpenDirectoryDialog(Parent, LOCTEXT("PackageFolder", "Package project...").ToString(), PS->StagingDirectory.Path, OutFolder);
+	}
+
+	bool PackageProject()
+	{
+		const FText Title = LOCTEXT("PackageTitle", "Package Project");
+		if (GEditor && GEditor->PlayWorld)
+		{
+			FMessageDialog::Open(EAppMsgType::Ok, LOCTEXT("PackagePIE", "Stop Play In Editor first."), &Title);
+			return false;
+		}
+		if (AEWStandalone::IsRunning())
+		{
+			FMessageDialog::Open(EAppMsgType::Ok, LOCTEXT("PackageBusy", "Standalone mods are being packaged. Wait for that run to finish, or stop it."), &Title);
+			return false;
+		}
+		if (Settings()->bPackageStandalone)
+		{
+			return AEWStandalone::PackageAll();
+		}
+		MergeOldTableLabels();
+		TArray<UPackage*> Changed;
+		ApplyEssentialLabels(Changed);
+		if (!FEditorFileUtils::SaveDirtyPackages(true, true, true, false, false, false))
 		{
 			return false;
 		}
+		FString Folder;
+		if (!ChoosePackageFolder(Folder))
+		{
+			return false;
+		}
+		return LaunchPackage(Folder, true);
+	}
+
+	bool LaunchPackage(const FString& Folder, bool bAllowBuild)
+	{
+		TArray<FString> Dummies;
+		AEWDummies::FindCookable(Dummies);
+		if (Dummies.Num() > 0)
+		{
+			const int32 Count = Dummies.Num();
+			Dummies.SetNum(FMath::Min(Count, 10));
+			FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(FString::Printf(
+				TEXT("Not packaged: %d dummy asset(s) would be packaged and replace the game's own. Move the labelled assets in their folder to a folder of their own.\n\n%s"),
+				Count, *FString::Join(Dummies, TEXT("\n")))));
+			return false;
+		}
+		UProjectPackagingSettings* PS = GetMutableDefault<UProjectPackagingSettings>();
 		PS->StagingDirectory.Path = Folder;
 		PS->SaveConfig();
 
 		const UProjectPackagingSettings::FConfigurationInfo& Config = UProjectPackagingSettings::ConfigurationInfo[PS->BuildConfiguration];
 		FString Options;
-		if (PS->FullRebuild)
+		if (PS->FullRebuild && bAllowBuild)
 		{
 			Options += TEXT(" -clean");
 		}
@@ -449,7 +697,7 @@ namespace AEWPackaging
 		Options += TEXT(" -targetplatform=Win64");
 		const bool bBuild = PS->Build == EProjectPackagingBuild::Always || PS->Build == EProjectPackagingBuild::IfProjectHasCode
 			|| (PS->Build == EProjectPackagingBuild::IfEditorWasBuiltLocally && !FApp::GetEngineIsPromotedBuild());
-		if (bBuild)
+		if (bBuild && bAllowBuild)
 		{
 			Options += TEXT(" -build");
 		}

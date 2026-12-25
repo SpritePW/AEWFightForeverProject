@@ -595,6 +595,102 @@ namespace AcbDataTableLocal
 		return Count;
 	}
 
+	bool RestoreStruct(const UStruct* Struct, void* Data, const void* Game, const FCueEdit& Edit);
+
+	bool RestoreValue(FProperty* Property, void* Value, const void* Game, const FCueEdit& Edit)
+	{
+		bool bUses = false;
+		if (CastField<FSoftObjectProperty>(Property))
+		{
+			bUses = !Edit.OldPath.IsNull() && static_cast<const FSoftObjectPtr*>(Value)->ToSoftObjectPath() == Edit.OldPath;
+		}
+		else if (FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(Property))
+		{
+			bUses = Edit.OldObject && Object->GetObjectPropertyValue(Value) == Edit.OldObject;
+		}
+		else if (CastField<FStrProperty>(Property))
+		{
+			bUses = !Edit.OldName.IsEmpty() && static_cast<const FString*>(Value)->Equals(Edit.OldName, ESearchCase::IgnoreCase);
+		}
+		else if (FStructProperty* StructProperty = CastField<FStructProperty>(Property))
+		{
+			return RestoreStruct(StructProperty->Struct, Value, Game, Edit);
+		}
+		else if (FArrayProperty* Array = CastField<FArrayProperty>(Property))
+		{
+			FScriptArrayHelper Values(Array, Value);
+			FScriptArrayHelper GameValues(Array, Game);
+			bool bChanged = false;
+			for (int32 Index = 0; Index < FMath::Min(Values.Num(), GameValues.Num()); ++Index)
+			{
+				bChanged |= RestoreValue(Array->Inner, Values.GetRawPtr(Index), GameValues.GetRawPtr(Index), Edit);
+			}
+			return bChanged;
+		}
+		if (bUses)
+		{
+			Property->CopySingleValue(Value, Game);
+		}
+		return bUses;
+	}
+
+	bool RestoreStruct(const UStruct* Struct, void* Data, const void* Game, const FCueEdit& Edit)
+	{
+		bool bChanged = false;
+		for (TFieldIterator<FProperty> It(Struct); It; ++It)
+		{
+			for (int32 Index = 0; Index < It->ArrayDim; ++Index)
+			{
+				bChanged |= RestoreValue(*It, It->ContainerPtrToValuePtr<void>(Data, Index), It->ContainerPtrToValuePtr<void>(Game, Index), Edit);
+			}
+		}
+		return bChanged;
+	}
+
+	void RestoreGameRows(UDataTable* Table, const FCueEdit& Edit, TArray<UPackage*>& ToSave, TArray<FString>& OutLog)
+	{
+		const FSoftObjectPath TablePath(Table);
+		const FAcbRowTable* Entry = GetDefault<UAcbEditorSettings>()->RowTables.FindByPredicate([&TablePath](const FAcbRowTable& Row) { return Row.NewTable == TablePath; });
+		if (!Entry)
+		{
+			return;
+		}
+		TArray<const UDataTable*> Sources;
+		AcbTableRows::GetSourceTables(Cast<UDataTable>(Entry->Table.TryLoad()), Sources);
+		TArray<FString> Restored;
+		TArray<FName> Same;
+		for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
+		{
+			for (const UDataTable* Source : Sources)
+			{
+				const uint8* Game = Source != Table && Source->GetRowStruct() == Table->GetRowStruct() ? Source->FindRowUnchecked(Row.Key) : nullptr;
+				if (!Game)
+				{
+					continue;
+				}
+				if (RestoreStruct(Table->GetRowStruct(), Row.Value, Game, Edit))
+				{
+					Restored.Add(Row.Key.ToString());
+					if (Table->GetRowStruct()->CompareScriptStruct(Row.Value, Game, PPF_None))
+					{
+						Same.Add(Row.Key);
+					}
+				}
+				break;
+			}
+		}
+		for (const FName& Name : Same)
+		{
+			FDataTableEditorUtils::RemoveRow(Table, Name);
+		}
+		if (Restored.Num() > 0)
+		{
+			Table->MarkPackageDirty();
+			ToSave.AddUnique(Table->GetOutermost());
+			OutLog.Add(FString::Printf(TEXT("%s: %s deleted, so row(s) %s play the game's sound again."), *Table->GetName(), *Edit.OldName, *FString::Join(Restored, TEXT(", "))));
+		}
+	}
+
 	bool IsCuePath(const FSoftObjectPath& Path, const UClass* PropertyClass, IAssetRegistry& Registry)
 	{
 		if (Path.IsNull())
@@ -823,6 +919,10 @@ void AcbImportBridge::UpdateDataTables(const FString& PackagePath, const TMap<FS
 				}
 				FDataTableEditorUtils::BroadcastPreChange(Table, FDataTableEditorUtils::EDataTableChangeInfo::RowData);
 				Table->Modify();
+				if (Change.Value.IsEmpty())
+				{
+					RestoreGameRows(Table, Edit, ToSave, OutLog);
+				}
 				int32 Count = 0;
 				TArray<FString> Rows;
 				TArray<FName> EmptyRows;

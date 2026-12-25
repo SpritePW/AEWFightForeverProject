@@ -93,7 +93,7 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
 		[
 			AEWToolUI::MakeButton(LOCTEXT("Sync", "Sync arena list"),
-				LOCTEXT("SyncTip", "Remove deleted mod arenas and renumber the rest."),
+				LOCTEXT("SyncTip", "Remove deleted mod arenas and their ring presets, and renumber the rest."),
 				[this]() { UAEWArenaTools::SyncArenaList(GetDefault<UAEWArenaMakerSettings>()->bRenumberOnDelete, true); Refresh(); })
 		]
 		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 8, 0)
@@ -109,6 +109,11 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 			.ColorAndOpacity_Lambda([this]() { return IdProblem() ? FSlateColor(FLinearColor::Red) : FSlateColor::UseForeground(); })
 		]
 		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 0, 0)
+		[
+			AEWToolUI::MakeButton(LOCTEXT("RingLook", "Ring editor"), LOCTEXT("RingLookTip", "Change the open arena's ring: shape, textures, models and colours."),
+				[]() { UAEWArenaTools::OpenRingLook(); })
+		]
+		+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
 		[
 			AEWToolUI::MakeButton(LOCTEXT("Settings", "Settings..."), LOCTEXT("SettingsTip", "Project Settings > Plugins > Arena Maker"),
 				[]() { UAEWArenaTools::OpenSettings(); })

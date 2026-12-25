@@ -2,6 +2,7 @@
 #include "EditPartMakerSettings.h"
 #include "AEWTableUtils.h"
 #include "AEWPackaging.h"
+#include "AEWOwnership.h"
 #include "AEWModdingSettings.h"
 
 #include "AssetRegistryModule.h"
@@ -471,6 +472,9 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 		const FString LabelPackage = MeshFolder(Mesh) / (TEXT("PAL_") + R.WAName);
 		PartChunk = AEWPackaging::ChunkForLabel(LabelPackage);
 		AEWPackaging::UpdateLabel(LabelPackage, PartChunk, { WA, Mesh }, true, true, Packages, &Log);
+		AEWOwnership::SetOwner(Tables.Parts, FName(*R.RowName), LabelPackage, false);
+		AEWOwnership::SetOwner(Tables.Unlock, UnlockRowName(R.UnlockID), LabelPackage, true);
+		Log.Add(FString::Printf(TEXT("rows %s and %s owned by %s"), *R.RowName, *UnlockRowName(R.UnlockID).ToString(), *AEWOwnership::ModName(LabelPackage)));
 		AEWPackaging::LabelSharedTables({ Tables.Parts, Tables.PartsList, Tables.Unlock, Tables.BaseUnlock }, Packages, &Log);
 	}
 

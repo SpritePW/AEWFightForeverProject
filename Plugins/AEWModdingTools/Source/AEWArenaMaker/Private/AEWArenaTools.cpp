@@ -21,6 +21,7 @@
 #include "Engine/LevelStreamingAlwaysLoaded.h"
 #include "Engine/MapBuildDataRegistry.h"
 #include "Engine/Blueprint.h"
+#include "Blueprint/BlueprintSupport.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Serialization/ArchiveReplaceObjectRef.h"
 #include "UObject/UObjectHash.h"
@@ -1338,6 +1339,11 @@ FString UAEWArenaTools::CreateArenaFromTemplate(const FString& TemplateMap, cons
 			UEditorLoadingAndSavingUtils::NewBlankMap(false);
 		}
 	}
+	if (bOpenAfter)
+	{
+		const int32 Rings = CreateRingSet();
+		UE_LOG(LogAEWArena, Log, TEXT("ring set: %d ring Blueprints made (3, 4, 6 and 8 sides; Arena > Ring Editor to switch)"), Rings);
+	}
 	UE_LOG(LogAEWArena, Log, TEXT("done: %s. Next: check the Level Blueprint and build lighting."), *NewPkg);
 	return NewPkg;
 }
@@ -1551,6 +1557,21 @@ namespace
 			return true;
 		}
 
+		// The arena's ring presets carry its level name, so they move with it.
+		const FString PresetDir = UAEWArenaTools::RingPresetFolder();
+		for (UObject* Preset : UAEWArenaTools::RingPresetsOf(OldLevel))
+		{
+			const FString PresetName = Preset->GetName();
+			const FString NewPresetName = TEXT("RSP_") + NewLevel + PresetName.Mid(4 + OldLevel.Len());
+			if (FPackageName::DoesPackageExist(PresetDir + TEXT("/") + NewPresetName))
+			{
+				UE_LOG(LogAEWArena, Warning, TEXT("ring preset %s not renamed: %s already exists"), *PresetName, *NewPresetName);
+				continue;
+			}
+			Renames.Emplace(TWeakObjectPtr<UObject>(Preset), PresetDir, NewPresetName);
+			Moved.Add(Preset);
+		}
+
 		IAssetTools& AssetTools = FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools").Get();
 		if (!AssetTools.RenameAssets(Renames))
 		{
@@ -1577,7 +1598,7 @@ namespace
 		}
 
 		TArray<UObjectRedirector*> Redirectors;
-		for (const FString& Dir : { OldDir, NewDir })
+		for (const FString& Dir : { OldDir, NewDir, PresetDir })
 		{
 			TArray<FAssetData> Left;
 			AR.GetAssetsByPath(FName(*Dir), Left, true);
@@ -1619,6 +1640,7 @@ namespace
 		{
 			Label->Modify();
 			Label->ExplicitAssets.Reset();
+			MapObjects.Append(UAEWArenaTools::RingPresetsOf(NewLevel));
 			TArray<FString> PackagingLog;
 			AEWPackaging::UpdateLabel(LabelPkg, Label->Rules.ChunkId, MapObjects, Label->bLabelAssetsInMyDirectory, Label->Rules.bApplyRecursively, ToSave, &PackagingLog);
 		}
@@ -1906,6 +1928,73 @@ namespace
 	}
 }
 
+namespace
+{
+	FName RingPresetLevel(const FString& PresetName)
+	{
+		FString Level = PresetName.Mid(4);
+		for (const TCHAR* Suffix : { TEXT("_3"), TEXT("_4"), TEXT("_6"), TEXT("_8") })
+		{
+			if (Level.RemoveFromEnd(Suffix))
+			{
+				break;
+			}
+		}
+		return FName(*Level);
+	}
+
+	bool HasLostParent(const FAssetData& Preset)
+	{
+		FString Parent;
+		if (!Preset.GetTagValue(FBlueprintTags::ParentClassPath, Parent))
+		{
+			return false;
+		}
+		const FString Package = FPackageName::ObjectPathToPackageName(FPackageName::ExportTextPathToObjectPath(Parent));
+		return Package.StartsWith(TEXT("/Game/")) && !FPackageName::DoesPackageExist(Package);
+	}
+
+	int32 DeleteRingPresets(const TSet<FName>& RemovedLevels, const TSet<FName>& Existing)
+	{
+		TArray<FAssetData> Presets;
+		FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get().GetAssetsByPath(
+			FName(*UAEWArenaTools::RingPresetFolder()), Presets, true);
+		TArray<UObject*> Loaded;
+		int32 Deleted = 0;
+		for (const FAssetData& Preset : Presets)
+		{
+			const FString PresetName = Preset.AssetName.ToString();
+			if (!PresetName.StartsWith(TEXT("RSP_")))
+			{
+				continue;
+			}
+			const FName Level = RingPresetLevel(PresetName);
+			if (Existing.Contains(Level) || Existing.Contains(FName(*PresetName.Mid(4))) || (!RemovedLevels.Contains(Level) && !HasLostParent(Preset)))
+			{
+				continue;
+			}
+			if (UObject* Object = FindObject<UObject>(nullptr, *Preset.ObjectPath.ToString()))
+			{
+				Loaded.Add(Object);
+				continue;
+			}
+			const FString File = FPackageName::LongPackageNameToFilename(Preset.PackageName.ToString(), FPackageName::GetAssetPackageExtension());
+			if (IFileManager::Get().Delete(*File, false, true))
+			{
+				UE_LOG(LogAEWArena, Log, TEXT("deleted ring preset %s"), *PresetName);
+				++Deleted;
+			}
+		}
+		if (Loaded.Num() > 0)
+		{
+			const int32 Removed = ObjectTools::ForceDeleteObjects(Loaded, false);
+			UE_LOG(LogAEWArena, Log, TEXT("deleted %d of %d loaded ring presets"), Removed, Loaded.Num());
+			Deleted += Removed;
+		}
+		return Deleted;
+	}
+}
+
 bool UAEWArenaTools::IsBusy()
 {
 	return GArenaBusy;
@@ -1917,13 +2006,18 @@ void UAEWArenaTools::HandleRemovedLevels(const TSet<FName>& Levels)
 	{
 		return;
 	}
+	const TSet<FName> Existing = ExistingWorldNames();
+	const int32 Presets = DeleteRingPresets(Levels, Existing);
+	if (Presets > 0)
+	{
+		Notify(FString::Printf(TEXT("Deleted %d ring preset(s) of the removed arena"), Presets));
+	}
 	const UAEWArenaMakerSettings* S = Settings();
 	UDataTable* NewRows = LoadSetting<UDataTable>(S->ArenaNewTable);
 	if (!NewRows || !NewRows->GetRowStruct())
 	{
 		return;
 	}
-	const TSet<FName> Existing = ExistingWorldNames();
 	TArray<FName> Rows;
 	TArray<FString> Names;
 	for (const TPair<FName, uint8*>& R : NewRows->GetRowMap())
@@ -1960,6 +2054,11 @@ int32 UAEWArenaTools::SyncArenaList(bool bRenumber, bool bAsk)
 	if (RepairArenaMaps(NewRows, Existing) > 0)
 	{
 		Existing = ExistingWorldNames();
+	}
+	const int32 Presets = DeleteRingPresets({}, Existing);
+	if (Presets > 0)
+	{
+		Notify(FString::Printf(TEXT("Deleted %d ring preset(s) of removed arenas"), Presets));
 	}
 	if (S->bLocalizedDisplayName)
 	{

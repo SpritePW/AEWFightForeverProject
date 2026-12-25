@@ -74,6 +74,28 @@ struct FAcbRowTable
 
 	UPROPERTY(EditAnywhere, Category = "Table", meta = (DisplayName = "Last Unlock ID"))
 	int32 LastUnlockID = 0;
+
+	UPROPERTY(EditAnywhere, Category = "Table", meta = (DisplayName = "Replace Rows", ToolTip = "The game finds these rows by name, so existing rows get the new cue instead of a new row being added. Can be changed per cue."))
+	bool bReplaceRows = false;
+};
+
+struct FAcbGameSheet
+{
+	const TCHAR* Name;
+	const TCHAR* Label;
+	const TCHAR* Folder;
+};
+
+USTRUCT()
+struct FAcbOwnSheet
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FString Name;
+
+	UPROPERTY()
+	FString Type;
 };
 
 UCLASS(config = AEWModdingTools, meta = (DisplayName = "ACB Editor"))
@@ -87,6 +109,7 @@ public:
 	virtual FName GetCategoryName() const override { return TEXT("Plugins"); }
 	virtual FName GetSectionName() const override { return TEXT("AEWAcbEditor"); }
 	virtual bool SupportsAutoRegistration() const override { return false; }
+	virtual void PostInitProperties() override;
 #if WITH_EDITOR
 	virtual void PostEditChangeProperty(struct FPropertyChangedEvent& PropertyChangedEvent) override;
 #endif
@@ -171,6 +194,10 @@ public:
 	FFilePath VGAudioCliPath;
 
 	UPROPERTY(config)
+	TArray<FAcbOwnSheet> OwnSheets;
+	UPROPERTY(config)
+	int32 RowTablesVersion = 0;
+	UPROPERTY(config)
 	FString LastAudioFolder;
 	UPROPERTY(config)
 	FString LastAcbFolder;
@@ -178,6 +205,13 @@ public:
 	FString LastCueSheetFolder;
 
 	FString GetOutputDirectory() const;
+
+	static const TArray<FAcbGameSheet>& GameSheets();
+	static bool IsGameSheet(const FString& CueSheetName);
+	static FString GameSheetFolder(const FAcbGameSheet& Sheet);
+	static FString GameSheetSettingsFile(const FAcbGameSheet& Sheet);
+	const FAcbGameSheet* FindTypeOf(const FString& CueSheetName, const FString& ContentFolder) const;
+	void RememberOwnSheet(const FString& CueSheetName, const FAcbGameSheet& Type);
 
 	static const TArray<FAcbCuePreset>& BuiltInPresets();
 	TArray<FAcbCuePreset> GetPresetsFor(const FString& CueSheetName) const;

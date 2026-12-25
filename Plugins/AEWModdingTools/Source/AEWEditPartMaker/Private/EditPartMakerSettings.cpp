@@ -2,9 +2,9 @@
 
 UEditPartMakerSettings::UEditPartMakerSettings()
 {
-	PartsTable = FSoftObjectPath(TEXT("/Game/GameData/Assets/DataTable/Customize/DT_EditParts_New.DT_EditParts_New"));
+	PartsTable = FSoftObjectPath(TEXT("/Game/GameData/Assets/DataTable/Customize/New/DT_EditParts_New.DT_EditParts_New"));
 	PartsListTable = FSoftObjectPath(TEXT("/Game/GameData/Assets/DataTable/Customize/DT_EditPartsList.DT_EditPartsList"));
-	UnlockTable = FSoftObjectPath(TEXT("/Game/GameData/Assets/DataTable/Unlockable/DT_UnlockableItemParam_WrestlerParts.DT_UnlockableItemParam_WrestlerParts"));
+	UnlockTable = FSoftObjectPath(TEXT("/Game/GameData/Assets/DataTable/Unlockable/New/DT_UnlockableItemParam_WrestlerParts.DT_UnlockableItemParam_WrestlerParts"));
 	BaseUnlockTable = FSoftObjectPath(TEXT("/Game/GameData/Assets/DataTable/Unlockable/DT_UnlockableItemParam.DT_UnlockableItemParam"));
 	CategoryTable = FSoftObjectPath(TEXT("/Game/GameData/Assets/DataTable/Customize/DT_PartsCategory.DT_PartsCategory"));
 	UnlockTemplateRow = TEXT("Item3200000");

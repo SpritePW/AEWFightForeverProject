@@ -6,12 +6,29 @@
 
 class ULevelStreaming;
 class UBlueprint;
+class UTexture;
 
 struct FAEWArenaListEntry
 {
 	FString Id;
 	FString LevelName;
 	bool bSelectable = false;
+};
+
+enum class EAEWRingItemKind : uint8
+{
+	Apron,
+	Mat,
+	TurnbuckleCover
+};
+
+struct FAEWRingItem
+{
+	FString Name;
+	FString Material;
+	FString Model;
+	FString Picture;
+	bool bInProject = false;
 };
 
 UCLASS()
@@ -118,6 +135,72 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
 	static int32 RemoveOverrides();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static int32 MakeThreeSidedRing();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static int32 MakeSixSidedRing();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static int32 MakeEightSidedRing();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static int32 RemoveRingType();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static bool ApplyRingTypeLook();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static int32 MakeDoubleRing();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static int32 RemoveDoubleRing();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static int32 MakeRingBlueprint();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static int32 RingTypes();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static int32 CreateRingSet();
+
+	// Labels a folder for packaging like the plugin's own tools do: an existing
+	// label keeps its chunk, a new one gets the next free chunk. Returns the chunk.
+	UFUNCTION(BlueprintCallable, Category = "AEW|Packaging")
+	static int32 LabelFolder(const FString& Folder, const FString& LabelName);
+
+	// The ring presets (RSP_<Level>, RSP_<Level>_3/_4/_6/_8) of one arena.
+	static FString RingPresetFolder();
+	static TArray<UObject*> RingPresetsOf(const FString& Level);
+
+	static AActor* CurrentRingLook();
+	static TArray<int32> RingShapes();
+	static int32 CurrentRingShape();
+	static void SetRingShape(int32 Sides);
+	static TArray<FAEWRingItem> RingItems(EAEWRingItemKind Kind);
+	static UTexture* RingItemPicture(const FAEWRingItem& Item);
+	static FString CurrentRingItem(EAEWRingItemKind Kind, int32 PadRow, int32 Spot);
+	static bool SetRingItem(EAEWRingItemKind Kind, int32 PadRow, int32 Spot, const FAEWRingItem& Item);
+	static bool RingSpotHasOwnItem(EAEWRingItemKind Kind, int32 Spot);
+	static void ClearRingSpot(EAEWRingItemKind Kind, int32 Spot);
+	static void MarkRingSpot(EAEWRingItemKind Kind, int32 PadRow, int32 Spot);
+	static TArray<FString> GameArenas();
+	static TArray<FString> OtherGameArenas();
+	static bool ArenaUsesTheseRings(const FString& Arena);
+	static void UseRingsInArenas(const TArray<FString>& Arenas, bool bUse);
+	static void OpenRingBlueprint();
+	static void OpenRingLook();
+	static bool ArenaHasRing();
+	static int32 MakeArenaRings(bool bRebuild, bool bDefaultLook = false);
+	static bool IsArenaNoRing();
+	static void SetArenaNoRing(bool bNoRing);
+	static bool IsOctagonPreviewed();
+	static void SetOctagonPreview(bool bPreview);
+
+	static void RegisterRingTypeLookHooks();
+	static void UnregisterRingTypeLookHooks();
 
 	static UBlueprint* EnsureStartMarkerBlueprint(const FString& ArenaFolder, bool bRebuild = false);
 	static UBlueprint* EnsureCameraOverrideBlueprint(const FString& ArenaFolder, bool bRebuild, class UDataTable* Table);

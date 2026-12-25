@@ -3,12 +3,14 @@
 #include "ToolMenus.h"
 #include "EditorStyleSet.h"
 #include "AEWPackaging.h"
+#include "AEWDummies.h"
 #include "AEWTableUtils.h"
 #include "AEWModdingSettings.h"
 #include "GameDelegates.h"
 #include "AssetRegistryModule.h"
 #include "Containers/Ticker.h"
 #include "Editor.h"
+#include "FileHelpers.h"
 #include "Engine/DataTable.h"
 #include "Engine/PrimaryAssetLabel.h"
 #include "Framework/Notifications/NotificationManager.h"
@@ -19,6 +21,9 @@
 #include "UObject/UObjectGlobals.h"
 #include "AEWModdingSettings.h"
 #include "SChunkNamesPanel.h"
+#include "SModRowsPanel.h"
+#include "AEWOwnership.h"
+#include "AEWStandalone.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Framework/Docking/TabManager.h"
 #include "Widgets/Docking/SDockTab.h"
@@ -41,6 +46,11 @@ public:
 			FOnSpawnTab::CreateLambda([](const FSpawnTabArgs&) { return SNew(SDockTab).TabRole(ETabRole::NomadTab)[ SNew(SChunkNamesPanel) ]; }))
 			.SetDisplayName(LOCTEXT("ChunkNamesTab", "Package Project"))
 			.SetTooltipText(LOCTEXT("ChunkNamesTabTip", "Package the project and archive its chunks."))
+			.SetMenuType(ETabSpawnerMenuType::Hidden);
+		FGlobalTabmanager::Get()->RegisterNomadTabSpawner(SModRowsPanel::TabName,
+			FOnSpawnTab::CreateLambda([](const FSpawnTabArgs&) { return SNew(SDockTab).TabRole(ETabRole::NomadTab)[ SNew(SModRowsPanel) ]; }))
+			.SetDisplayName(LOCTEXT("ModRowsTab", "Mod Rows"))
+			.SetTooltipText(LOCTEXT("ModRowsTabTip", "Which mod owns each row of the _New tables."))
 			.SetMenuType(ETabSpawnerMenuType::Hidden);
 
 		FCookModificationDelegate& Cook = FGameDelegates::Get().GetCookModificationDelegate();
@@ -68,6 +78,24 @@ public:
 			{
 				Queue(false);
 			}
+			TArray<FString> RecoverLog;
+			const int32 Recovered = AEWStandalone::RecoverInterruptedRun(RecoverLog);
+			for (const FString& Line : RecoverLog)
+			{
+				UE_LOG(LogAEWModding, Warning, TEXT("%s"), *Line);
+			}
+			if (Recovered != 0)
+			{
+				Queue(true);
+				const FString Text = Recovered > 0 ? RecoverLog[0] : FString(TEXT("A standalone packaging run didn't finish and its tables couldn't be restored. See LogAEWModding."));
+				FTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Text](float)
+				{
+					FNotificationInfo Info(FText::FromString(Text));
+					Info.ExpireDuration = 15.f;
+					FSlateNotificationManager::Get().AddNotification(Info);
+					return false;
+				}), 5.f);
+			}
 			LastUatLog = IFileManager::Get().GetTimeStamp(*AEWPackaging::UatLogPath());
 			WatchHandle = FTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FAEWModdingCoreModule::WatchPackaging), 3.f);
 		}
@@ -75,11 +103,13 @@ public:
 
 	virtual void ShutdownModule() override
 	{
+		AEWStandalone::Shutdown();
 		UToolMenus::UnRegisterStartupCallback(this);
 		UToolMenus::UnregisterOwner(this);
 		if (FSlateApplication::IsInitialized())
 		{
 			FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(SChunkNamesPanel::TabName);
+			FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(SModRowsPanel::TabName);
 		}
 		UPackage::PackageSavedEvent.Remove(SavedHandle);
 		if (WatchHandle.IsValid())
@@ -159,6 +189,11 @@ private:
 		{
 			return true;
 		}
+		if (AEWStandalone::IsRunning() || Stamp <= AEWStandalone::HandledUatStamp())
+		{
+			LastUatLog = Stamp;
+			return true;
+		}
 		if (!AEWPackaging::UatLogShowsSuccess(UatLog))
 		{
 			return true;
@@ -228,7 +263,7 @@ private:
 	void OnPackageSaved(const FString& Filename, UObject* Outer)
 	{
 		UPackage* Package = Cast<UPackage>(Outer);
-		if (bRunning || !Package || Filename.Contains(TEXT("Autosaves")))
+		if (bRunning || AEWStandalone::IsRunning() || !Package || Filename.Contains(TEXT("Autosaves")))
 		{
 			return;
 		}
@@ -253,7 +288,7 @@ private:
 
 	void OnAssetChanged(const FAssetData& Asset)
 	{
-		if (bRunning)
+		if (bRunning || AEWStandalone::IsRunning())
 		{
 			return;
 		}
@@ -280,7 +315,7 @@ private:
 
 	bool ProcessQueue(float)
 	{
-		if ((GEditor && GEditor->PlayWorld) || GIsSavingPackage || IsGarbageCollecting() || FPlatformTime::Seconds() < DueAt
+		if ((GEditor && GEditor->PlayWorld) || AEWStandalone::IsRunning() || GIsSavingPackage || IsGarbageCollecting() || FPlatformTime::Seconds() < DueAt
 			|| FModuleManager::GetModuleChecked<FAssetRegistryModule>("AssetRegistry").Get().IsLoadingAssets())
 		{
 			return true;
@@ -288,10 +323,20 @@ private:
 		TickHandle.Reset();
 		TGuardValue<bool> Running(bRunning, true);
 		TArray<FString> Log;
+		if (AEWPackaging::MergeOldTableLabels(&Log))
+		{
+			bTablesPending = true;
+		}
 		if (bTablesPending)
 		{
 			bTablesPending = false;
 			AEWPackaging::RebuildTableLabels(Log);
+		}
+		TArray<UPackage*> Moved;
+		AEWPackaging::ApplyEssentialLabels(Moved, &Log);		// a label just added to Essential Mods
+		if (Moved.Num() > 0)
+		{
+			UEditorLoadingAndSavingUtils::SavePackages(Moved, false);
 		}
 		int32 Missing = 0;
 		AEWPackaging::CookOnlyLabelledContent(Log, &Missing);
@@ -338,6 +383,14 @@ private:
 			LOCTEXT("NameChunks", "Package Project"),
 			LOCTEXT("NameChunksTip", "Package the project and archive its chunks."),
 			FUIAction(FExecuteAction::CreateStatic(&AEWPackaging::OpenChunkNames)));
+		AEWMenus::AddEntry(FString(), AEWMenus::ToolsSection(), 4, "AEWModRows",
+			LOCTEXT("ModRows", "Mod Rows"),
+			LOCTEXT("ModRowsTip", "See and set which mod owns each row of the _New tables."),
+			FUIAction(FExecuteAction::CreateStatic(&AEWOwnership::OpenPanel)));
+		AEWMenus::AddEntry(FString(), AEWMenus::ToolsSection(), 5, "AEWFixTableLinks",
+			LOCTEXT("FixLinks", "Fix Broken Table Links"),
+			LOCTEXT("FixLinksTip", "Create dummies for the game assets the data tables link to and put lost links back. Dummies are never packaged. Asks first."),
+			FUIAction(FExecuteAction::CreateStatic(&AEWDummies::FixTableLinks)));
 		AEWMenus::AddSubMenu(FString(), AEWMenus::PackagingSection(), 0, "Cook", LOCTEXT("CookGroup", "Cook"), FText::GetEmpty());
 		AEWMenus::AddEntry(TEXT("Cook"), AEWMenus::FSection{ TEXT("Tools"), FText::GetEmpty(), 0 }, 0, "AEWCookClearUnlabelledChunks",
 			LOCTEXT("ClearChunks", "Clear Unlabelled Chunk Assignments"),

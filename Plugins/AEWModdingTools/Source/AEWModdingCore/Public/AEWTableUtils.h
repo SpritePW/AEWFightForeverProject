@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Templates/Function.h"
 #include "UObject/SoftObjectPath.h"
 #include "UObject/UnrealType.h"
 #include "Framework/Commands/UIAction.h"
@@ -27,6 +28,21 @@ namespace AEWTables
 	AEWMODDINGCORE_API TArray<UDataTable*> GetParents(const UDataTable* Table);
 	AEWMODDINGCORE_API void GetSourceTables(const UDataTable* Table, TArray<const UDataTable*>& Out);
 	AEWMODDINGCORE_API void RefreshComposite(UDataTable* Table);
+
+	// Arena numbers below this are the game's own.
+	constexpr int32 GameArenas = 17;
+
+	// The arena -> entrance map in a row of DT_ConvertEntranceCutsceneList (a map with EArenaID as key), or null.
+	AEWMODDINGCORE_API FMapProperty* GetArenaMap(const UScriptStruct* Struct);
+
+	// Removes the pairs of mod arenas for which Keep is false. Returns how many mod arena pairs are left; OutRemoved: how many went.
+	AEWMODDINGCORE_API int32 FilterArenaMap(const FMapProperty* Map, uint8* Row, TFunctionRef<bool(int64)> Keep, int32* OutRemoved = nullptr);
+
+	// DT_ConvertEntranceCutsceneList: its composite, _Original and _New table. False when it isn't in that format.
+	AEWMODDINGCORE_API bool GetArenaSwapTables(UDataTable*& OutComposite, UDataTable*& OutOriginal, UDataTable*& OutNew);
+
+	// Moves the entrance swaps of mod arenas from its _Original table to the _New table and saves both. Returns the number of rows.
+	AEWMODDINGCORE_API int32 MoveArenaSwaps();
 
 	AEWMODDINGCORE_API void MakeUnlocked(const UScriptStruct* Struct, void* Row);
 	AEWMODDINGCORE_API FName UnlockRowName(int64 UnlockId);

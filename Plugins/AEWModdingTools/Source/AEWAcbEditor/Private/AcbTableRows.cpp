@@ -291,6 +291,18 @@ namespace AcbTableRowsLocal
 		return Substitute(OldName, Context.Plan->From, Context.Plan->To);
 	}
 
+	bool IsMapped(const FRewrite& Context, const FString& OldName)
+	{
+		for (const TPair<FString, FString>& Pair : Context.Plan->CueMap)
+		{
+			if (Pair.Key.Equals(OldName, ESearchCase::IgnoreCase))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	UObject* LoadCue(const FString& Folder, const FString& Name)
 	{
 		const FSoftObjectPath Path(Folder / Name + TEXT(".") + Name);
@@ -357,7 +369,7 @@ namespace AcbTableRowsLocal
 			if (!Path.IsNull() && IsCueClass(Soft->PropertyClass))
 			{
 				const FString NewName = MappedName(Context, AssetName(Path));
-				if (NewName != AssetName(Path))
+				if (NewName != AssetName(Path) || IsMapped(Context, NewName))
 				{
 					UObject* NewCue = FindNewCue(Context, Path.ResolveObject(), NewName);
 					Ptr = NewCue ? FSoftObjectPtr(FSoftObjectPath(NewCue)) : FSoftObjectPtr();
@@ -371,7 +383,7 @@ namespace AcbTableRowsLocal
 			if (Old && IsCueClass(Old->GetClass()))
 			{
 				const FString NewName = MappedName(Context, Old->GetName());
-				if (NewName != Old->GetName())
+				if (NewName != Old->GetName() || IsMapped(Context, NewName))
 				{
 					Object->SetObjectPropertyValue(Value, FindNewCue(Context, Old, NewName));
 				}
@@ -479,6 +491,75 @@ namespace AcbTableRowsLocal
 		return true;
 	}
 
+	int32 ReplaceRows(const FPlannedRow& Plan, const UDataTable* Table, UDataTable* NewTable, const FString& CueFolder,
+		TArray<UPackage*>& ToSave, TArray<FString>& OutLog)
+	{
+		const UScriptStruct* Struct = Table->GetRowStruct();
+		FPlannedRow Exact;
+		TArray<FString> Swaps;
+		for (const TPair<FString, FString>& Pair : Plan.CueMap)
+		{
+			if (!Pair.Value.IsEmpty())
+			{
+				Exact.CueMap.Add(Pair.Key, Pair.Value);
+				Swaps.Add(Pair.Key + TEXT(" -> ") + Pair.Value);
+			}
+		}
+		TArray<FName> Names;
+		Table->GetRowMap().GetKeys(Names);
+		for (const TPair<FName, uint8*>& Row : NewTable->GetRowMap())
+		{
+			Names.AddUnique(Row.Key);
+		}
+		TArray<FString> Replaced;
+		TArray<FString> Missing;
+		for (const FName& Name : Names)
+		{
+			const uint8* Current = NewTable->FindRowUnchecked(Name);
+			if (!Current)
+			{
+				Current = Table->FindRowUnchecked(Name);
+			}
+			TArray<FString> Cues;
+			CollectCues(Struct, Current, Cues);
+			FRewrite Context;
+			Context.CueFolder = CueFolder;
+			Context.Plan = &Exact;
+			Context.Log = &OutLog;
+			if (!Cues.ContainsByPredicate([&Context](const FString& Cue) { return IsMapped(Context, Cue); }))
+			{
+				continue;
+			}
+			FRowBuffer Row(Struct, Current);
+			RewriteStruct(Struct, Row.Memory, Context, true);
+			if (Context.Missing.Num() > 0)
+			{
+				for (const FString& Cue : Context.Missing)
+				{
+					Missing.AddUnique(Cue);
+				}
+				continue;
+			}
+			AEWTables::ReplaceRow(NewTable, Name, Row);
+			ToSave.AddUnique(NewTable->GetOutermost());
+			Replaced.Add(Name.ToString());
+		}
+		const FString SwapText = FString::Join(Swaps, TEXT(", "));
+		if (Missing.Num() > 0)
+		{
+			OutLog.Add(FString::Printf(TEXT("warning: %s: no cue asset for %s, so rows that need it weren't changed."), *NewTable->GetName(), *FString::Join(Missing, TEXT(", "))));
+		}
+		if (Replaced.Num() > 0)
+		{
+			OutLog.Add(FString::Printf(TEXT("%s: %s in row(s) %s."), *NewTable->GetName(), *SwapText, *FString::Join(Replaced, TEXT(", "))));
+		}
+		else if (Missing.Num() == 0)
+		{
+			OutLog.Add(FString::Printf(TEXT("warning: %s: no row uses the cue any more (%s)."), *NewTable->GetName(), *SwapText));
+		}
+		return Replaced.Num();
+	}
+
 	void CollectTexts(const UStruct* Struct, const void* Data, TArray<FString>& Out)
 	{
 		for (TFieldIterator<FProperty> It(Struct); It; ++It)
@@ -568,6 +649,7 @@ TArray<AcbTableRows::FPlannedRow> AcbTableRows::Find(const TArray<FString>& Temp
 		int32 BestCovered = 0;
 		int32 BestTotal = 0;
 		TArray<FString> BestCues;
+		TArray<FName> UsingRows;
 		for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
 		{
 			TArray<FString> Cues;
@@ -576,6 +658,10 @@ TArray<AcbTableRows::FPlannedRow> AcbTableRows::Find(const TArray<FString>& Temp
 			for (const FString& Cue : Cues)
 			{
 				Covered += TemplateCues.ContainsByPredicate([&Cue](const FString& T) { return T.Equals(Cue, ESearchCase::IgnoreCase); }) ? 1 : 0;
+			}
+			if (Covered > 0)
+			{
+				UsingRows.Add(Row.Key);
 			}
 			if (Covered > BestCovered)
 			{
@@ -603,7 +689,9 @@ TArray<AcbTableRows::FPlannedRow> AcbTableRows::Find(const TArray<FString>& Temp
 		Plan.CueFields = BestTotal;
 		Plan.CoveredCueFields = BestCovered;
 		Plan.TemplateCues = BestCues;
-		Plan.bEnabled = Entry.NewTable.IsValid();
+		Plan.bReplace = Entry.bReplaceRows;
+		Plan.bEnabled = Entry.NewTable.IsValid() && !Entry.bReplaceRows;
+		Plan.UsingRows = UsingRows;
 
 		const uint8* Template = Table->GetRowMap()[BestRow];
 		FNumericProperty* Underlying = nullptr;
@@ -694,7 +782,7 @@ void AcbTableRows::Merge(TArray<FPlannedRow>& Pending, const FPlannedRow& Added)
 {
 	for (FPlannedRow& Existing : Pending)
 	{
-		if (Existing.NewTable == Added.NewTable && Existing.TemplateRow == Added.TemplateRow
+		if (Existing.bReplace == Added.bReplace && Existing.NewTable == Added.NewTable && Existing.TemplateRow == Added.TemplateRow
 			&& Existing.From.Equals(Added.From, ESearchCase::IgnoreCase) && Existing.To.Equals(Added.To, ESearchCase::IgnoreCase))
 		{
 			Existing.CueMap.Append(Added.CueMap);
@@ -766,6 +854,11 @@ int32 AcbTableRows::Apply(const FString& CueFolder, const TArray<FPlannedRow>& R
 		}
 		if (!IsWritable(NewTable, OutLog))
 		{
+			continue;
+		}
+		if (Plan.bReplace)
+		{
+			Added += ReplaceRows(Plan, Table, NewTable, CueFolder, ToSave, OutLog);
 			continue;
 		}
 		const uint8* Template = Table->FindRowUnchecked(Plan.TemplateRow);

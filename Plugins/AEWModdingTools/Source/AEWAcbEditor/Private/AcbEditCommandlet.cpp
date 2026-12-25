@@ -38,32 +38,55 @@ int32 UAcbEditCommandlet::Main(const FString& Params)
 	{
 		Settings->OutputDirectory.Path = Out;
 	}
+	FString NewSheet;
+	FParse::Value(*Params, TEXT("NewSheet="), NewSheet);
 	const bool bLoop = !FParse::Param(*Params, TEXT("NoLoop"));
 	const bool bImport = FParse::Param(*Params, TEXT("Import"));
 
-	if (Acb.IsEmpty())
+	const FAcbGameSheet* Type = nullptr;
+	if (!NewSheet.IsEmpty())
+	{
+		FString TypeName;
+		FParse::Value(*Params, TEXT("Type="), TypeName);
+		Type = UAcbEditorSettings::GameSheets().FindByPredicate([&TypeName](const FAcbGameSheet& Sheet) { return TypeName.Equals(Sheet.Name, ESearchCase::IgnoreCase); });
+		if (!Type)
+		{
+			UE_LOG(LogAEWAcbEditor, Error, TEXT("-NewSheet needs -Type=<music, ra, crowd...>."));
+			return 1;
+		}
+	}
+	else if (Acb.IsEmpty())
 	{
 		UE_LOG(LogAEWAcbEditor, Error, TEXT("No ACB: pass -Acb=<file.acb|.uasset>."));
 		return 1;
 	}
-	if (Awb.IsEmpty())
+	if (Awb.IsEmpty() && NewSheet.IsEmpty())
 	{
 		Awb = FAcbEditorSession::FindSiblingAwb(Acb);
 	}
 
 	FAcbEditorSession Session;
 	FString Error;
-	if (!Session.Open(Acb, Awb, Error))
+	const bool bOpened = NewSheet.IsEmpty() ? Session.Open(Acb, Awb, Error) : Session.NewSheet(UAcbEditorSettings::GameSheetSettingsFile(*Type), NewSheet, Error);
+	if (!bOpened)
 	{
 		UE_LOG(LogAEWAcbEditor, Error, TEXT("%s"), *Error);
 		return 1;
+	}
+	if (!Type)
+	{
+		Type = Settings->FindTypeOf(Session.GetCueSheetName(), AcbImportBridge::FindCueSheetFolder(Session.GetCueSheetName()));
+	}
+	if (Type && !Session.HasTemplate() && !Session.LoadTemplate(UAcbEditorSettings::GameSheetSettingsFile(*Type), Error))
+	{
+		UE_LOG(LogAEWAcbEditor, Warning, TEXT("%s"), *Error);
 	}
 	UE_LOG(LogAEWAcbEditor, Display, TEXT("%s"), *Session.Describe());
 
 	TArray<FAcbCueTemplate> Cues;
 	if (!PresetName.IsEmpty())
 	{
-		for (const FAcbCuePreset& Preset : Settings->GetPresetsFor(Session.GetCueSheetName()))
+		for (const FAcbCuePreset& Preset : Settings->GetPresetsFor(Session.GetBaseSheetName()))
 		{
 			if (Preset.Name.Equals(PresetName, ESearchCase::IgnoreCase))
 			{
@@ -72,7 +95,7 @@ int32 UAcbEditCommandlet::Main(const FString& Params)
 		}
 		if (Cues.Num() == 0)
 		{
-			UE_LOG(LogAEWAcbEditor, Error, TEXT("No cue preset '%s' for cue sheet %s."), *PresetName, *Session.GetCueSheetName());
+			UE_LOG(LogAEWAcbEditor, Error, TEXT("No cue preset '%s' for cue sheet %s."), *PresetName, *Session.GetBaseSheetName());
 			return 1;
 		}
 	}
@@ -82,11 +105,11 @@ int32 UAcbEditCommandlet::Main(const FString& Params)
 		Single.Category = Category;
 		Cues.Add(Single);
 	}
-	int32 Template = INDEX_NONE;
 	if (!TemplateCue.IsEmpty())
 	{
-		Template = Session.FindCue(TemplateCue);
-		if (Template == INDEX_NONE)
+		const AcbCore::AcbDocument* TemplateDocument = nullptr;
+		int32 TemplateIndex = INDEX_NONE;
+		if (!Session.FindTemplateCue(TemplateCue, TemplateDocument, TemplateIndex))
 		{
 			UE_LOG(LogAEWAcbEditor, Error, TEXT("No cue named '%s' (-Template)."), *TemplateCue);
 			return 1;
@@ -116,7 +139,7 @@ int32 UAcbEditCommandlet::Main(const FString& Params)
 			{
 				Cue.Pattern = FAcbEditorSession::ResolveCueName(Cue.Pattern, Base);
 			}
-			if (Session.AddTrack(File, FileCues, Template, bLoop, Message))
+			if (Session.AddTrack(File, FileCues, TemplateCue, bLoop, Message))
 			{
 				UE_LOG(LogAEWAcbEditor, Display, TEXT("%s"), *Message);
 			}
@@ -156,6 +179,10 @@ int32 UAcbEditCommandlet::Main(const FString& Params)
 	{
 		AcbImportBridge::FRequest Request;
 		Request.AcbFile = Result.AcbPath;
+		if (Type)
+		{
+			CueSheetFolder = UAcbEditorSettings::GameSheetFolder(*Type);
+		}
 		if (CueSheetFolder.IsEmpty())
 		{
 			CueSheetFolder = AcbImportBridge::FindCueSheetFolder(Session.GetCueSheetName());

@@ -30,6 +30,8 @@ public:
 private:
 	void OnOpenClicked();
 	void OnReloadClicked();
+	void OnNewClicked();
+	void AttachTemplate();
 	void OnSaveClicked(bool bImport);
 	void OpenSettings();
 	bool PickCueSheetFolder(FString& OutFolder);
@@ -40,7 +42,6 @@ private:
 	void RefreshPresets();
 	void RebuildCueRows();
 	void RequestCueRowsRebuild();
-	int32 GetTemplateCueIndex() const;
 
 	void RenameSelected();
 	void SetCategoryOfSelected();

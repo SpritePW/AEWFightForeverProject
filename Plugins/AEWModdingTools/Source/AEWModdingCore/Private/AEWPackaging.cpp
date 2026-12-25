@@ -1,4 +1,5 @@
 #include "AEWPackaging.h"
+#include "AEWDummies.h"
 #include "AEWModdingSettings.h"
 #include "AEWTableUtils.h"
 
@@ -12,6 +13,7 @@
 #include "Settings/ProjectPackagingSettings.h"
 #include "FileHelpers.h"
 #include "HAL/FileManager.h"
+#include "ObjectTools.h"
 #include "Misc/Paths.h"
 #include "Commandlets/ChunkDependencyInfo.h"
 
@@ -80,12 +82,62 @@ namespace AEWPackaging
 		return GetDefault<UAEWModdingSettings>();
 	}
 
+	int32 EssentialsChunk()
+	{
+		return Settings()->EssentialsChunkId;
+	}
+
+	FString EssentialsPak()
+	{
+		FString Name = CleanModName(Settings()->EssentialsName);
+		if (Name.IsEmpty())
+		{
+			Name = TEXT("Essentials");
+		}
+		return Name.EndsWith(TEXT("_P")) ? Name : Name + TEXT("_P");
+	}
+
+	bool IsEssentialLabel(const FString& LabelPackage)
+	{
+		const FString Package = NormDir(LabelPackage);
+		return Settings()->EssentialLabels.ContainsByPredicate([&Package](const FSoftObjectPath& Path)
+		{
+			return Path.GetLongPackageName() == Package;
+		});
+	}
+
+	void ApplyEssentialLabels(TArray<UPackage*>& ToSave, TArray<FString>* Log)
+	{
+		const int32 Chunk = EssentialsChunk();
+		for (const FSoftObjectPath& Path : Settings()->EssentialLabels)
+		{
+			const FString Package = Path.GetLongPackageName();
+			if (Package.IsEmpty() || !FPackageName::DoesPackageExist(Package))
+			{
+				continue;
+			}
+			UPrimaryAssetLabel* Label = Cast<UPrimaryAssetLabel>(Path.TryLoad());
+			if (!Label)
+			{
+				AddLog(Log, TEXT("warning: Essential Mods: not a label: ") + Path.ToString());
+				continue;
+			}
+			if (Label->Rules.ChunkId != Chunk)
+			{
+				AddLog(Log, FString::Printf(TEXT("%s: chunk %d -> %d (%s)"), *Label->GetName(), Label->Rules.ChunkId, Chunk, *EssentialsPak()));
+				Label->Modify();
+				Label->Rules.ChunkId = Chunk;
+				Label->MarkPackageDirty();
+				ToSave.AddUnique(Label->GetOutermost());
+			}
+		}
+	}
+
 	int32 NextFreeChunkId()
 	{
 		const UAEWModdingSettings* S = Settings();
 		TSet<int32> Used;
-		Used.Add(S->NewTablesChunkId);
-		Used.Add(S->BaseTablesChunkId);
+		Used.Add(EssentialsChunk());
 		IAssetRegistry& AR = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
 		TArray<FAssetData> Labels;
 		AR.GetAssetsByClass(UPrimaryAssetLabel::StaticClass()->GetFName(), Labels, true);
@@ -299,12 +351,89 @@ namespace AEWPackaging
 		}
 	}
 
-	static void SplitTables(const TArray<UObject*>& All, TArray<UObject*>& OutNew, TArray<UObject*>& OutBase)
+	bool MergeOldTableLabels(TArray<FString>* Log)
 	{
-		for (UObject* Object : All)
+		const FString Target = NormDir(Settings()->DataTablesLabel);
+		if (Target.IsEmpty())
 		{
-			(IsNewTable(Object) ? OutNew : OutBase).AddUnique(Object);
+			return false;
 		}
+		IAssetRegistry& AR = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
+		TArray<FAssetData> Old;
+		AR.GetAssetsByClass(UPrimaryAssetLabel::StaticClass()->GetFName(), Old, true);
+		Old.RemoveAll([&Target](const FAssetData& A)
+		{
+			const bool bOldName = A.AssetName == TEXT("PAL_AEWBaseTables") || A.AssetName == TEXT("PAL_AEWNewTables")
+				|| A.AssetName == TEXT("PAL_AEWEssentials");
+			return !bOldName || A.PackageName.ToString() == Target;
+		});
+		if (Old.Num() == 0)
+		{
+			return false;
+		}
+
+		TArray<UObject*> Assets;
+		bool bCooked = false;
+		for (const FAssetData& A : Old)
+		{
+			UPrimaryAssetLabel* OldLabel = Cast<UPrimaryAssetLabel>(A.GetAsset());
+			if (!OldLabel)
+			{
+				AddLog(Log, TEXT("warning: could not load ") + A.PackageName.ToString() + TEXT("; the old table labels are kept."));
+				return false;
+			}
+			bCooked = bCooked || OldLabel->Rules.CookRule == EPrimaryAssetCookRule::AlwaysCook;
+			for (const TSoftObjectPtr<UObject>& Soft : OldLabel->ExplicitAssets)
+			{
+				if (UObject* Object = Soft.LoadSynchronous())
+				{
+					Assets.AddUnique(Object);
+				}
+			}
+		}
+
+		const bool bNew = !FPackageName::DoesPackageExist(Target);
+		TArray<UPackage*> ToSave;
+		UPrimaryAssetLabel* Label = UpdateLabel(Target, EssentialsChunk(), Assets, false, false, ToSave, Log);
+		if (!Label)
+		{
+			return false;
+		}
+		if (bNew && !bCooked)
+		{
+			Label->Rules.CookRule = EPrimaryAssetCookRule::DevelopmentCook;
+		}
+		if (!UEditorLoadingAndSavingUtils::SavePackages(ToSave, false) || !FPackageName::DoesPackageExist(Target))
+		{
+			AddLog(Log, TEXT("warning: could not save ") + Target + TEXT("; the old table labels are kept."));
+			return false;
+		}
+
+		ObjectTools::DeleteAssets(Old, false);
+		TArray<UPackage*> Left;
+		for (const FAssetData& A : Old)
+		{
+			const FString Name = A.PackageName.ToString();
+			if (!FPackageName::DoesPackageExist(Name))
+			{
+				AddLog(Log, FString::Printf(TEXT("%s moved into %s and deleted."), *A.AssetName.ToString(), *Label->GetName()));
+				continue;
+			}
+			AddLog(Log, TEXT("warning: could not delete ") + Name + TEXT(". It is empty and not cooked now; delete it by hand."));
+			if (UPrimaryAssetLabel* OldLabel = LoadObject<UPrimaryAssetLabel>(nullptr, *(Name + TEXT(".") + A.AssetName.ToString()), nullptr, LOAD_NoWarn | LOAD_Quiet))
+			{
+				OldLabel->Modify();
+				OldLabel->ExplicitAssets.Empty();
+				OldLabel->Rules.CookRule = EPrimaryAssetCookRule::DevelopmentCook;
+				OldLabel->MarkPackageDirty();
+				Left.Add(OldLabel->GetOutermost());
+			}
+		}
+		if (Left.Num() > 0)
+		{
+			UEditorLoadingAndSavingUtils::SavePackages(Left, false);
+		}
+		return true;
 	}
 
 	UPrimaryAssetLabel* LabelSharedTables(const TArray<UObject*>& Objects, TArray<UPackage*>& ToSave, TArray<FString>* Log)
@@ -316,21 +445,12 @@ namespace AEWPackaging
 			CollectWithParents(Object, All);
 		}
 		const TArray<UObject*> Dropped = PruneUnchangedTables(All, Log);
-		RemoveFromLabel(S->NewTablesLabel, Dropped, ToSave);
-		RemoveFromLabel(S->BaseTablesLabel, Dropped, ToSave);
-		TArray<UObject*> NewTables;
-		TArray<UObject*> BaseTables;
-		SplitTables(All, NewTables, BaseTables);
-		UPrimaryAssetLabel* Last = nullptr;
-		if (NewTables.Num() > 0 && !S->NewTablesLabel.IsEmpty())
+		RemoveFromLabel(S->DataTablesLabel, Dropped, ToSave);
+		if (All.Num() == 0 || S->DataTablesLabel.IsEmpty())
 		{
-			Last = UpdateLabel(S->NewTablesLabel, S->NewTablesChunkId, NewTables, false, false, ToSave, Log);
+			return nullptr;
 		}
-		if (BaseTables.Num() > 0 && !S->BaseTablesLabel.IsEmpty())
-		{
-			Last = UpdateLabel(S->BaseTablesLabel, S->BaseTablesChunkId, BaseTables, false, false, ToSave, Log);
-		}
-		return Last;
+		return UpdateLabel(S->DataTablesLabel, EssentialsChunk(), All, false, false, ToSave, Log);
 	}
 
 	static void ReplaceTableEntries(const FString& LabelPackage, int32 ChunkId, const TArray<UObject*>& Tables, TArray<UPackage*>& ToSave, TArray<FString>* Log, TArray<FString>* Cookable)
@@ -373,7 +493,7 @@ namespace AEWPackaging
 		AllowCookingOf(Tables, Cookable);
 	}
 
-	int32 RebuildTableLabels(TArray<FString>& Log)
+	static TArray<UDataTable*> AllTables()
 	{
 		const UAEWModdingSettings* S = Settings();
 		IAssetRegistry& AR = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
@@ -398,11 +518,132 @@ namespace AEWPackaging
 				}
 			}
 		}
+		return Tables;
+	}
 
-		TArray<UObject*> All;
+	static bool IsSoundLink(const FObjectProperty* Property)
+	{
+		for (const UClass* Class = Property->PropertyClass; Class; Class = Class->GetSuperClass())
+		{
+			if (Class->GetName().Contains(TEXT("Sound")))
+			{
+				return true;
+			}
+		}
+		return Property->GetName().Contains(TEXT("Cue"));
+	}
+
+	static void CountSoundLinks(const FProperty* Property, const uint8* Value, int32& Set, int32& Empty);
+
+	static void CountSoundLinks(const UStruct* Struct, const uint8* Data, int32& Set, int32& Empty)
+	{
+		for (TFieldIterator<FProperty> It(Struct); It; ++It)
+		{
+			for (int32 i = 0; i < It->ArrayDim; ++i)
+			{
+				CountSoundLinks(*It, It->ContainerPtrToValuePtr<uint8>(Data, i), Set, Empty);
+			}
+		}
+	}
+
+	static void CountSoundLinks(const FProperty* Property, const uint8* Value, int32& Set, int32& Empty)
+	{
+		if (const FObjectProperty* Object = CastField<FObjectProperty>(Property))
+		{
+			if (IsSoundLink(Object))
+			{
+				++(Object->GetObjectPropertyValue(Value) ? Set : Empty);
+			}
+		}
+		else if (const FStructProperty* Inner = CastField<FStructProperty>(Property))
+		{
+			CountSoundLinks(Inner->Struct, Value, Set, Empty);
+		}
+		else if (const FArrayProperty* Array = CastField<FArrayProperty>(Property))
+		{
+			FScriptArrayHelper Helper(Array, Value);
+			for (int32 i = 0; i < Helper.Num(); ++i)
+			{
+				CountSoundLinks(Array->Inner, Helper.GetRawPtr(i), Set, Empty);
+			}
+		}
+	}
+
+	// A table that links straight to sounds this project doesn't have lost those links when it was imported: packaged, it
+	// would take the sounds away in the game.
+	static bool HasLostSounds(const UDataTable* Table)
+	{
+		int32 Set = 0;
+		int32 Empty = 0;
+		if (const UScriptStruct* Struct = Table->GetRowStruct())
+		{
+			for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
+			{
+				CountSoundLinks(Struct, Row.Value, Set, Empty);
+			}
+		}
+		return Set == 0 && Empty > 0;
+	}
+
+	void GetExtendedTables(TArray<UDataTable*>& Out, TArray<FString>* Log)
+	{
+		const TArray<UDataTable*> Tables = AllTables();
+		TArray<UObject*> Lost;
+		TArray<FString> LostNames;
 		for (UDataTable* Table : Tables)
 		{
-			if (IsNewTable(Table))
+			const TArray<UDataTable*> Parents = Cast<UCompositeDataTable>(Table) ? AEWTables::GetParents(Table) : TArray<UDataTable*>();
+			if (Parents.ContainsByPredicate([](UDataTable* P) { return P && !IsNewTable(P) && HasLostSounds(P); }))
+			{
+				LostNames.Add(Table->GetName());
+				CollectWithParents(Table, Lost);
+			}
+		}
+		int32 Plain = 0;
+		for (UDataTable* Table : Tables)
+		{
+			const bool bExtended = Cast<UCompositeDataTable>(Table) && AEWTables::GetParents(Table).ContainsByPredicate([](UDataTable* P) { return IsNewTable(P); });
+			if ((bExtended || IsNewTable(Table)) && !Lost.Contains(Table))
+			{
+				Out.AddUnique(Table);
+			}
+			else if (!Cast<UCompositeDataTable>(Table) && !IsNewTable(Table) && !Table->GetOutermost()->GetName().Contains(TEXT("/Original/")))
+			{
+				++Plain;
+			}
+		}
+		if (Log && LostNames.Num() > 0)
+		{
+			Log->Add(FString::Printf(TEXT("Left out, their sound links are missing in this project, so the game keeps its own table: %d. Fix Broken Table Links puts them back."), LostNames.Num()));
+			Log->Add(NameList(LostNames, 100));
+		}
+		AddLog(Log, FString::Printf(TEXT("%d table(s) without a _New table are not packaged either."), Plain));
+	}
+
+	int32 RebuildTableLabels(TArray<FString>& Log, ETableLabels Mode, const TArray<UDataTable*>* OnlyTables)
+	{
+		const bool bOnlyNewWithRows = Mode == ETableLabels::ModRows;
+		const UAEWModdingSettings* S = Settings();
+		TArray<UDataTable*> Tables = AllTables();
+
+		TArray<UObject*> All;
+		if (Mode == ETableLabels::All && OnlyTables)
+		{
+			for (UDataTable* Table : *OnlyTables)
+			{
+				CollectWithParents(Table, All);
+			}
+		}
+		for (UDataTable* Table : (Mode == ETableLabels::All && OnlyTables) ? TArray<UDataTable*>() : Tables)
+		{
+			if (bOnlyNewWithRows)
+			{
+				if (IsNewTable(Table) && Table->GetRowMap().Num() > 0)
+				{
+					All.AddUnique(Table);
+				}
+			}
+			else if (IsNewTable(Table))
 			{
 				All.AddUnique(Table);
 			}
@@ -412,7 +653,7 @@ namespace AEWPackaging
 			}
 		}
 
-		for (const FSoftObjectPath& Path : S->AlwaysLabelTables)
+		for (const FSoftObjectPath& Path : Mode == ETableLabels::All ? TArray<FSoftObjectPath>() : S->AlwaysLabelTables)
 		{
 			if (UDataTable* Table = Cast<UDataTable>(Path.TryLoad()))
 			{
@@ -422,22 +663,23 @@ namespace AEWPackaging
 
 		TArray<FString> Body;
 		TArray<FString> Cookable;
-		PruneUnchangedTables(All, &Body);
+		if (Mode == ETableLabels::Changed)
+		{
+			PruneUnchangedTables(All, &Body);
+		}
 		TArray<FString> Skipped = Body;
 		Body.Reset();
-		TArray<UObject*> NewTables;
-		TArray<UObject*> BaseTables;
-		SplitTables(All, NewTables, BaseTables);
 		TArray<UPackage*> ToSave;
-		ReplaceTableEntries(S->NewTablesLabel, S->NewTablesChunkId, NewTables, ToSave, &Body, &Cookable);
-		ReplaceTableEntries(S->BaseTablesLabel, S->BaseTablesChunkId, BaseTables, ToSave, &Body, &Cookable);
+		ReplaceTableEntries(S->DataTablesLabel, EssentialsChunk(), All, ToSave, &Body, &Cookable);
+		ApplyEssentialLabels(ToSave, &Body);
 		UEditorLoadingAndSavingUtils::SavePackages(ToSave, false);
 
-		Log.Add(FString::Printf(TEXT("Table labels rebuilt: %d of %d table(s) labelled."), NewTables.Num() + BaseTables.Num(), Tables.Num()));
+		Log.Add(FString::Printf(TEXT("Data tables label rebuilt%s: %d of %d table(s) labelled."), bOnlyNewWithRows ? TEXT(" (only _New tables with rows)") : (Mode == ETableLabels::All ? TEXT(" (all, for Essentials)") : TEXT("")),
+			All.Num(), Tables.Num()));
 		Log.Append(Body);
 		Log.Append(Skipped);
 		AddSection(Log, TEXT("Removed from 'Directories to never cook':"), Cookable);
-		return NewTables.Num() + BaseTables.Num();
+		return All.Num();
 	}
 
 	static bool IsUnder(const FString& Path, const FString& Dir)
@@ -514,8 +756,13 @@ namespace AEWPackaging
 		bool bRecursive = false;
 	};
 
+	// Also true for dummies: they stand for a game asset.
 	static bool IsCookedGamePackage(const FString& PackageName)
 	{
+		if (AEWDummies::IsDummy(PackageName))
+		{
+			return true;
+		}
 		FString File;
 		if (!FPackageName::DoesPackageExist(PackageName, nullptr, &File))
 		{

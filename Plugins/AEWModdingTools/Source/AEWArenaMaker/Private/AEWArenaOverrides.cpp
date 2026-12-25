@@ -32,6 +32,7 @@
 #include "Framework/Notifications/NotificationManager.h"
 #include "Widgets/Notifications/SNotificationList.h"
 #include "AEWModdingSettings.h"
+#include "AEWTableUtils.h"
 #include "K2Node_GetDataTableRow.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Engine/LevelScriptBlueprint.h"
@@ -2029,6 +2030,15 @@ bool UAEWArenaTools::UpdateEntranceSwaps(bool bReport)
 	const FString TablePath = TEXT("/Game/GameData/Assets/DataTable/Cutscene/DT_ConvertEntranceCutsceneList");
 	const FString StructPath = TEXT("/Game/GameData/Assets/Struct/CutScene/FConvertEntranceCutsceneParam.FConvertEntranceCutsceneParam");
 	UDataTable* Table = LoadObject<UDataTable>(nullptr, *(TablePath + TEXT(".DT_ConvertEntranceCutsceneList")), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	// extended format: the game's rows are in _Original, ours go into _New
+	UDataTable* Composite = nullptr;
+	UDataTable* GameTable = nullptr;
+	UDataTable* NewTable = nullptr;
+	if (AEWTables::GetArenaSwapTables(Composite, GameTable, NewTable))
+	{
+		AEWTables::MoveArenaSwaps();
+		Table = NewTable;
+	}
 	UScriptStruct* RowStruct = Table ? const_cast<UScriptStruct*>(Table->GetRowStruct()) : LoadObject<UScriptStruct>(nullptr, *StructPath);
 	FMapProperty* MapProp = nullptr;
 	for (TFieldIterator<FMapProperty> It(RowStruct); RowStruct && It; ++It)
@@ -2124,7 +2134,7 @@ bool UAEWArenaTools::UpdateEntranceSwaps(bool bReport)
 			}
 		}
 		Map.Rehash();
-		if (Map.Num() == 0)
+		if (Map.Num() == 0 || (GameTable && AEWTables::FilterArenaMap(MapProp, R.Value, [](int64) { return true; }) == 0))
 		{
 			Empty.Add(R.Key);
 		}
@@ -2138,6 +2148,12 @@ bool UAEWArenaTools::UpdateEntranceSwaps(bool bReport)
 	{
 		const FName RowName(*FString::FromInt(P.Key));
 		uint8* Row = Table->FindRowUnchecked(RowName);
+		uint8* GameRow = GameTable ? GameTable->FindRowUnchecked(RowName) : nullptr;
+		if (!Row && GameRow)
+		{
+			Table->AddRow(RowName, AEWTables::FRowBuffer(RowStruct, GameRow).AsRow());		// a _New row replaces the whole game row
+			Row = Table->FindRowUnchecked(RowName);
+		}
 		if (!Row)
 		{
 			Row = FDataTableEditorUtils::AddRow(Table, RowName);
@@ -2154,8 +2170,16 @@ bool UAEWArenaTools::UpdateEntranceSwaps(bool bReport)
 	}
 	FDataTableEditorUtils::BroadcastPostChange(Table, FDataTableEditorUtils::EDataTableChangeInfo::RowList);
 	Table->MarkPackageDirty();
-	UEditorLoadingAndSavingUtils::SavePackages({ Table->GetOutermost() }, false);
-	if (UAEWModdingSettings* ModSettings = GetMutableDefault<UAEWModdingSettings>())
+	TArray<UPackage*> SwapPackages;
+	SwapPackages.Add(Table->GetOutermost());
+	if (GameTable)
+	{
+		AEWTables::RefreshComposite(Composite);
+		SwapPackages.Add(Composite->GetOutermost());
+	}
+	UEditorLoadingAndSavingUtils::SavePackages(SwapPackages, false);
+	UAEWModdingSettings* ModSettings = GetMutableDefault<UAEWModdingSettings>();
+	if (ModSettings && !GameTable)
 	{
 		const FSoftObjectPath TableRef(Table);
 		if (!ModSettings->AlwaysLabelTables.Contains(TableRef))
@@ -2173,7 +2197,7 @@ bool UAEWArenaTools::UpdateEntranceSwaps(bool bReport)
 	{
 		OvReport(Pairs.Num() == 0
 			? FString::Printf(TEXT("Removed entrance swaps for arena %d."), ArenaId)
-			: FString::Printf(TEXT("DT_ConvertEntranceCutsceneList%s: arena %d now swaps:%s\n\nIt's added to Always Label Tables so it's packaged with your mod."),
+			: FString::Printf(TEXT("DT_ConvertEntranceCutsceneList%s: arena %d now swaps:%s\n\nIt's packaged with your mod."),
 				bCreated ? TEXT(" (created)") : TEXT(""), ArenaId, *Summary));
 	}
 	return true;

@@ -96,11 +96,14 @@ namespace AcbCore
 		SequenceType Variations = SequenceType::RandomNoRepeat;
 	};
 
+	class AcbDocument;
+
 	struct CueSpec
 	{
 		std::string Name;
 		std::string Category;
 		std::optional<size_t> TemplateCue;
+		const AcbDocument* TemplateDocument = nullptr;
 	};
 
 	struct SequenceCommandInfo
@@ -141,6 +144,8 @@ namespace AcbCore
 	{
 	public:
 		static std::unique_ptr<AcbDocument> Load(const std::string& AcbPath, const std::string& AwbPath = std::string());
+		static std::unique_ptr<AcbDocument> CreateSheet(const std::string& TemplatePath, const std::string& Name, bool bStreaming,
+			const std::array<uint8_t, 16>& Guid);
 		static uint64_t FindAcbOffset(ReadStream& Stream);
 
 		const std::string& SourceAcbPath() const { return AcbPathLoaded; }
@@ -154,6 +159,7 @@ namespace AcbCore
 		Afs2Archive* StreamAwb() const { return StreamAwbArchive.get(); }
 		Afs2Archive* MemoryAwb() const;
 		bool UsesStreamingAwb() const;
+		bool SupportsStreamingAwb() const;
 
 		std::string CueSheetName() const;
 
@@ -227,6 +233,7 @@ namespace AcbCore
 		bool bStreamAwbModified = false;
 		bool bMemoryAwbModified = false;
 		size_t StreamAwbLoadedCount = 0;
+		bool bNewStreamAwb = false;
 
 		struct PreparedWaveform
 		{
@@ -281,6 +288,9 @@ namespace AcbCore
 		uint16_t MostCommonValue(const std::string& HeaderColumn, const std::string& Column, uint16_t Fallback) const;
 		ChainSettings ResolveChainSettings(const std::string& Category, std::optional<size_t> TemplateCue, const TrackOptions& Options) const;
 
+		uint16_t TakeCommandRow(const AcbDocument& Other, const std::string& HeaderColumn, uint16_t Index);
+		ChainSettings TakeChainSettings(const CueSpec& Cue, const std::string& Category, const TrackOptions& Options);
+
 		uint32_t ComputeLengthMs(size_t WaveformIndex) const;
 		void RecomputeLength(size_t CueIndex);
 		uint32_t NextCueId() const;
@@ -291,7 +301,7 @@ namespace AcbCore
 		std::vector<size_t> WaveformsFromSynth(size_t SynthIndex) const;
 		std::optional<size_t> SynthOfEvent(size_t EventIndex) const;
 		uint32_t AppendCueRow(const std::string& Name, CueReferenceType Type, size_t ReferenceIndex, uint32_t Length,
-			size_t NumWaveforms, std::optional<size_t> TemplateCue);
+			size_t NumWaveforms, std::optional<size_t> TemplateCue, const AcbDocument* TemplateDocument = nullptr);
 
 		std::vector<uint16_t> SequenceTracks(size_t SequenceIndex) const;
 		void SetSequenceTracks(size_t SequenceIndex, const std::vector<uint16_t>& Tracks, std::optional<uint8_t> NewType);

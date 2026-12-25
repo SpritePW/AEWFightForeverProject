@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Templates/Function.h"
 
+#include <array>
 #include <memory>
 #include <string>
 #include <utility>
@@ -64,6 +65,15 @@ public:
 
 	bool Open(const FString& AcbPath, const FString& AwbPath, FString& OutError);
 	void Close();
+
+	bool NewSheet(const FString& TemplatePath, const FString& Name, FString& OutError);
+	bool LoadTemplate(const FString& TemplatePath, FString& OutError);
+	void ClearTemplate();
+	bool HasTemplate() const { return Template != nullptr; }
+	TArray<FString> GetGameCueNames() const;
+	bool FindTemplateCue(const FString& Name, const AcbCore::AcbDocument*& OutDocument, int32& OutIndex) const;
+	FString GetBaseSheetName() const;
+
 	bool IsOpen() const;
 
 	AcbCore::AcbDocument& Doc() const;
@@ -90,7 +100,7 @@ public:
 	static FString ResolveCueName(const FString& Pattern, const FString& BaseName);
 
 	bool AddTrack(const FString& AudioFile, const TArray<FAcbCueTemplate>& Cues,
-		int32 TemplateCue, bool bLoop, FString& OutMessage, TArray<FString>* OutNames = nullptr);
+		const FString& TemplateCue, bool bLoop, FString& OutMessage, TArray<FString>* OutNames = nullptr);
 
 	bool AddCueFromAudio(int32 SourceIndex, const FString& Name, const FString& Category, FString& OutMessage);
 
@@ -113,6 +123,7 @@ public:
 
 private:
 	std::unique_ptr<AcbCore::AcbDocument> Document;
+	std::unique_ptr<AcbCore::AcbDocument> Template;
 	FString LoadedAcb;
 	FString LoadedAwb;
 };

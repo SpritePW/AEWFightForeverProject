@@ -24,6 +24,8 @@ namespace AcbTableRows
 		int32 LastID = 0;
 		FName TemplateRow;
 		bool bEnabled = true;
+		bool bReplace = false;
+		TArray<FName> UsingRows;
 		int32 CueFields = 0;
 		int32 CoveredCueFields = 0;
 		TArray<FString> TemplateCues;

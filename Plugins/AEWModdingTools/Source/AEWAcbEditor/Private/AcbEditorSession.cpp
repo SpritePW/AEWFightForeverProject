@@ -5,6 +5,7 @@
 #include "HAL/FileManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Guid.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopedSlowTask.h"
@@ -111,6 +112,86 @@ void FAcbEditorSession::Close()
 	Document.reset();
 	LoadedAcb.Reset();
 	LoadedAwb.Reset();
+}
+
+bool FAcbEditorSession::NewSheet(const FString& TemplatePath, const FString& Name, FString& OutError)
+{
+	try
+	{
+		const FGuid Guid = FGuid::NewGuid();
+		std::array<uint8_t, 16> Bytes;
+		static_assert(sizeof(FGuid) == 16, "FGuid is 16 bytes");
+		FMemory::Memcpy(Bytes.data(), &Guid, Bytes.size());
+		std::unique_ptr<AcbCore::AcbDocument> NewTemplate = AcbCore::AcbDocument::Load(ToUtf8(TemplatePath));
+		std::unique_ptr<AcbCore::AcbDocument> NewDocument = AcbCore::AcbDocument::CreateSheet(ToUtf8(TemplatePath), ToUtf8(Name), false, Bytes);
+		Template = std::move(NewTemplate);
+		Document = std::move(NewDocument);
+		LoadedAcb = FPaths::Combine(GetDefault<UAcbEditorSettings>()->GetOutputDirectory(), Name + TEXT(".acb"));
+		LoadedAwb.Reset();
+		return true;
+	}
+	catch (const std::exception& Error)
+	{
+		OutError = FromUtf8(Error.what());
+		return false;
+	}
+}
+
+bool FAcbEditorSession::LoadTemplate(const FString& TemplatePath, FString& OutError)
+{
+	ClearTemplate();
+	try
+	{
+		Template = AcbCore::AcbDocument::Load(ToUtf8(TemplatePath));
+		return true;
+	}
+	catch (const std::exception& Error)
+	{
+		OutError = FromUtf8(Error.what());
+		return false;
+	}
+}
+
+void FAcbEditorSession::ClearTemplate()
+{
+	Template.reset();
+}
+
+TArray<FString> FAcbEditorSession::GetGameCueNames() const
+{
+	TArray<FString> Names;
+	for (size_t Index = 0; Template && Document && Index < Document->CueCount(); ++Index)
+	{
+		const std::string Name = Document->CueName(Index);
+		if (Template->FindCueByName(Name))
+		{
+			Names.Add(FromUtf8(Name));
+		}
+	}
+	return Names;
+}
+
+bool FAcbEditorSession::FindTemplateCue(const FString& Name, const AcbCore::AcbDocument*& OutDocument, int32& OutIndex) const
+{
+	for (const AcbCore::AcbDocument* Candidate : { static_cast<const AcbCore::AcbDocument*>(Document.get()), static_cast<const AcbCore::AcbDocument*>(Template.get()) })
+	{
+		const std::optional<size_t> Found = Candidate ? Candidate->FindCueByName(ToUtf8(Name)) : std::nullopt;
+		if (Found)
+		{
+			OutDocument = Candidate;
+			OutIndex = int32(*Found);
+			return true;
+		}
+	}
+	OutDocument = nullptr;
+	OutIndex = INDEX_NONE;
+	return false;
+}
+
+FString FAcbEditorSession::GetBaseSheetName() const
+{
+	const FString Name = Template ? FromUtf8(Template->CueSheetName()) : FString();
+	return Name.IsEmpty() ? GetCueSheetName() : Name;
 }
 
 bool FAcbEditorSession::Edit(TFunctionRef<void(AcbCore::AcbDocument&)> Operation, FString& OutError)
@@ -284,6 +365,10 @@ FString FAcbEditorSession::Describe() const
 	{
 		Text += TEXT(", streaming AWB not loaded");
 	}
+	if (Template)
+	{
+		Text += TEXT(", settings from ") + GetBaseSheetName();
+	}
 	if (Document->IsModified())
 	{
 		Text += TEXT("  [modified]");
@@ -456,8 +541,13 @@ FString FAcbEditorSession::ResolveCueName(const FString& Pattern, const FString&
 }
 
 bool FAcbEditorSession::AddTrack(const FString& AudioFile, const TArray<FAcbCueTemplate>& Cues,
-	int32 TemplateCue, bool bLoop, FString& OutMessage, TArray<FString>* OutNames)
+	const FString& TemplateCue, bool bLoop, FString& OutMessage, TArray<FString>* OutNames)
 {
+	if (!Document)
+	{
+		OutMessage = TEXT("No ACB is open.");
+		return false;
+	}
 	if (AudioFile.IsEmpty())
 	{
 		OutMessage = TEXT("No audio file given.");
@@ -469,6 +559,14 @@ bool FAcbEditorSession::AddTrack(const FString& AudioFile, const TArray<FAcbCueT
 		return false;
 	}
 	const TArray<FString> Categories = GetCategories();
+	const AcbCore::AcbDocument* CommonDocument = nullptr;
+	int32 CommonIndex = INDEX_NONE;
+	const FString CommonName = TemplateCue.TrimStartAndEnd();
+	if (!CommonName.IsEmpty() && !FindTemplateCue(CommonName, CommonDocument, CommonIndex))
+	{
+		OutMessage = FString::Printf(TEXT("No cue named '%s' (Copy from)."), *CommonName);
+		return false;
+	}
 
 	std::vector<AcbCore::CueSpec> Specs;
 	TArray<FString> Names;
@@ -504,25 +602,30 @@ bool FAcbEditorSession::AddTrack(const FString& AudioFile, const TArray<FAcbCueT
 		AcbCore::CueSpec Spec;
 		Spec.Name = ToUtf8(Name);
 		Spec.Category = ToUtf8(Cue.Category);
-		int32 Template = TemplateCue;
-		if (!Cue.Template.IsEmpty())
+		const AcbCore::AcbDocument* From = CommonDocument;
+		int32 FromIndex = CommonIndex;
+		const FString RowName = Cue.Template.TrimStartAndEnd();
+		if (!RowName.IsEmpty())
 		{
-			const int32 Found = FindCue(Cue.Template);
-			if (Found != INDEX_NONE)
+			const AcbCore::AcbDocument* FoundDocument = nullptr;
+			int32 FoundIndex = INDEX_NONE;
+			if (FindTemplateCue(RowName, FoundDocument, FoundIndex))
 			{
-				Template = Found;
+				From = FoundDocument;
+				FromIndex = FoundIndex;
 			}
 			else
 			{
 				Notes.Add(FString::Printf(TEXT("%s: no cue '%s' to copy settings from, used %s"), *Name, *Cue.Template,
-					TemplateCue != INDEX_NONE ? TEXT("'Copy from'") : TEXT("the ACB's defaults")));
+					CommonIndex != INDEX_NONE ? TEXT("'Copy from'") : TEXT("the ACB's defaults")));
 			}
 		}
-		if (Template != INDEX_NONE)
+		Spec.TemplateDocument = From ? From : Template.get();
+		if (From && FromIndex != INDEX_NONE)
 		{
-			Spec.TemplateCue = size_t(Template);
+			Spec.TemplateCue = size_t(FromIndex);
 			TArray<FString> TemplateCategories;
-			for (const std::string& Label : Document->CueCategories(size_t(Template)))
+			for (const std::string& Label : From->CueCategories(size_t(FromIndex)))
 			{
 				TemplateCategories.Add(FromUtf8(Label));
 			}
@@ -540,7 +643,27 @@ bool FAcbEditorSession::AddTrack(const FString& AudioFile, const TArray<FAcbCueT
 		return false;
 	}
 	const std::vector<std::string> Paths = { ToUtf8(Prepared) };
-	const AcbCore::TrackOptions Options = MakeTrackOptions(bLoop);
+	if (Template)
+	{
+		for (const FString& Name : Names)
+		{
+			if (Template->FindCueByName(ToUtf8(Name)))
+			{
+				OutMessage = FString::Printf(TEXT("The game has a cue named '%s'. Use another name."), *Name);
+				return false;
+			}
+		}
+	}
+	const bool bCanLoop = !Template || Document->FindTable("WaveformExtensionDataTable") != nullptr;
+	AcbCore::TrackOptions Options = MakeTrackOptions(bLoop && bCanLoop);
+	if (Template)
+	{
+		Options.Streaming = false;
+	}
+	if (bLoop && !bCanLoop)
+	{
+		Notes.Add(TEXT("not looped: this sound type has no loops"));
+	}
 	FString Error;
 	if (!Edit([&](AcbCore::AcbDocument& D) { D.AddTrackCues(Paths, Specs, Options); }, Error))
 	{

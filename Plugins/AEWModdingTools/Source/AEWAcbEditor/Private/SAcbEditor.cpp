@@ -4,6 +4,7 @@
 #include "AcbPreviewPlayer.h"
 
 #include "DesktopPlatformModule.h"
+#include "Editor.h"
 #include "Dialogs/DlgPickPath.h"
 #include "EditorStyleSet.h"
 #include "Framework/Application/SlateApplication.h"
@@ -28,6 +29,7 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSplitter.h"
+#include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Views/SHeaderRow.h"
 #include "Widgets/Views/STableRow.h"
@@ -124,6 +126,12 @@ void SAcbEditor::Construct(const FArguments& InArgs)
 					]
 					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
 					[
+						SNew(SButton).Text(LOCTEXT("New", "New..."))
+						.ToolTipText(LOCTEXT("NewTip", "Make a cue sheet of your own, so it can't clash with other mods."))
+						.OnClicked_Lambda([this]() { OnNewClicked(); return FReply::Handled(); })
+					]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+					[
 						SNew(SButton).Text(LOCTEXT("Reload", "Reload"))
 						.ToolTipText(LOCTEXT("ReloadTip", "Discard changes and reload."))
 						.IsEnabled_Lambda(IsOpen)
@@ -159,7 +167,7 @@ void SAcbEditor::Construct(const FArguments& InArgs)
 					[
 						SNew(SButton).Text(LOCTEXT("ChangeImportFolder", "Change..."))
 						.ToolTipText(LOCTEXT("ChangeImportFolderTip", "Pick the import folder."))
-						.IsEnabled_Lambda(IsOpen)
+						.IsEnabled_Lambda([this]() { return Session.IsOpen() && !Session.HasTemplate(); })
 						.OnClicked_Lambda([this]()
 						{
 							FString Picked;
@@ -875,7 +883,7 @@ void SAcbEditor::ResetCueNames()
 void SAcbEditor::RefreshPresets()
 {
 	const FString Selected = PresetOptions.IsValidIndex(CurrentPreset) ? *PresetOptions[CurrentPreset] : FString();
-	VisiblePresets = GetDefault<UAcbEditorSettings>()->GetPresetsFor(Session.IsOpen() ? Session.GetCueSheetName() : FString());
+	VisiblePresets = GetDefault<UAcbEditorSettings>()->GetPresetsFor(Session.IsOpen() ? Session.GetBaseSheetName() : FString());
 	PresetOptions.Reset();
 	PresetOptions.Add(MakeShared<FString>(TEXT("(single cue)")));
 	for (const FAcbCuePreset& Preset : VisiblePresets)
@@ -960,11 +968,6 @@ void SAcbEditor::RebuildCueRows()
 	}
 }
 
-int32 SAcbEditor::GetTemplateCueIndex() const
-{
-	return TemplateCueName.IsEmpty() ? INDEX_NONE : Session.FindCue(TemplateCueName.TrimStartAndEnd());
-}
-
 TArray<FString> SAcbEditor::GetTemplateCueNames() const
 {
 	TArray<FString> Names;
@@ -1012,6 +1015,15 @@ void SAcbEditor::RebuildTableRows()
 	{
 		const bool bHasNewTable = Candidate->NewTable.IsValid();
 		const FString NewTableName = bHasNewTable ? Candidate->NewTable.GetAssetName() : FString(TEXT("no New Table set"));
+		FString UsingRows;
+		for (int32 Index = 0; Index < FMath::Min(Candidate->UsingRows.Num(), 6); ++Index)
+		{
+			UsingRows += (Index > 0 ? TEXT(", ") : TEXT("")) + Candidate->UsingRows[Index].ToString();
+		}
+		if (Candidate->UsingRows.Num() > 6)
+		{
+			UsingRows += FString::Printf(TEXT(" + %d more"), Candidate->UsingRows.Num() - 6);
+		}
 		TSharedRef<SVerticalBox> Fields = SNew(SVerticalBox);
 		Fields->AddSlot().AutoHeight()
 		[
@@ -1071,14 +1083,30 @@ void SAcbEditor::RebuildTableRows()
 					.IsChecked_Lambda([Candidate]() { return Candidate->bEnabled ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 					.OnCheckStateChanged_Lambda([Candidate](ECheckBoxState S) { Candidate->bEnabled = S == ECheckBoxState::Checked; })
 					[
-						SNew(STextBlock).Text(FText::Format(LOCTEXT("TableRowLabel", "{0}: copy row {1} into {2}"),
-							FText::FromString(Candidate->TableName), FText::FromName(Candidate->TemplateRow), FText::FromString(NewTableName)))
+						SNew(STextBlock).AutoWrapText(true).Text_Lambda([Candidate, NewTableName, UsingRows]()
+						{
+							return Candidate->bReplace
+								? FText::Format(LOCTEXT("TableReplaceLabel", "{0}: use the new cue in row(s) {1}"), FText::FromString(Candidate->TableName), FText::FromString(UsingRows))
+								: FText::Format(LOCTEXT("TableRowLabel", "{0}: copy row {1} into {2}"),
+									FText::FromString(Candidate->TableName), FText::FromName(Candidate->TemplateRow), FText::FromString(NewTableName));
+						})
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(20, 2, 0, 0)
+				[
+					SNew(SCheckBox)
+					.IsEnabled(bHasNewTable)
+					.ToolTipText(LOCTEXT("TableReplaceTip", "On: the game's sound is replaced. Off: a new row is added."))
+					.IsChecked_Lambda([Candidate]() { return Candidate->bReplace ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([Candidate](ECheckBoxState S) { Candidate->bReplace = S == ECheckBoxState::Checked; })
+					[
+						SNew(STextBlock).Text(LOCTEXT("TableReplace", "Replace existing"))
 					]
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
 					SNew(STextBlock)
-					.Visibility(Candidate->CoveredCueFields < Candidate->CueFields ? EVisibility::Visible : EVisibility::Collapsed)
+					.Visibility_Lambda([Candidate]() { return !Candidate->bReplace && Candidate->CoveredCueFields < Candidate->CueFields ? EVisibility::Visible : EVisibility::Collapsed; })
 					.AutoWrapText(true)
 					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
 					.Text(FText::Format(LOCTEXT("TablePartial", "The row uses {0} cues; this replaces {1}. The rest use the new name's cues if found, else empty."),
@@ -1089,6 +1117,7 @@ void SAcbEditor::RebuildTableRows()
 					SNew(SExpandableArea)
 					.InitiallyCollapsed(true)
 					.AreaTitle(LOCTEXT("TableValues", "Values"))
+					.Visibility_Lambda([Candidate]() { return Candidate->bReplace ? EVisibility::Collapsed : EVisibility::Visible; })
 					.IsEnabled_Lambda([Candidate]() { return Candidate->bEnabled; })
 					.BodyContent()
 					[
@@ -1175,6 +1204,7 @@ void SAcbEditor::OpenFile(const FString& AcbPath, const FString& AwbPath, const 
 			}
 		}
 	}
+	AttachTemplate();
 	AddLog(TEXT("Opened ") + AcbPath + (Session.GetAwbPath().IsEmpty() ? FString() : TEXT(" + ") + Session.GetAwbPath()));
 	TemplateCueName.Reset();
 	AudioSourceName.Reset();
@@ -1198,12 +1228,173 @@ void SAcbEditor::OnOpenClicked()
 
 void SAcbEditor::OnReloadClicked()
 {
-	if (Session.IsOpen())
+	if (Session.IsOpen() && !FPaths::FileExists(Session.GetAcbPath()))
+	{
+		AddLog(TEXT("ERROR: ") + Session.GetCueSheetName() + TEXT(" hasn't been saved yet."));
+	}
+	else if (Session.IsOpen())
 	{
 		const FString Acb = Session.GetAcbPath();
 		const FString Awb = Session.GetAwbPath();
 		OpenFile(Acb, Awb);
 	}
+}
+
+void SAcbEditor::AttachTemplate()
+{
+	Session.ClearTemplate();
+	const FString Name = Session.GetCueSheetName();
+	const FAcbGameSheet* Type = GetDefault<UAcbEditorSettings>()->FindTypeOf(Name, AcbImportBridge::FindCueSheetFolder(Name));
+	if (!Type)
+	{
+		return;
+	}
+	FString Error;
+	if (!Session.LoadTemplate(UAcbEditorSettings::GameSheetSettingsFile(*Type), Error))
+	{
+		AddLog(TEXT("ERROR: the built-in settings couldn't be read: ") + Error);
+		return;
+	}
+	ImportFolder = UAcbEditorSettings::GameSheetFolder(*Type);
+}
+
+void SAcbEditor::OnNewClicked()
+{
+	if (!ConfirmDiscard())
+	{
+		return;
+	}
+	struct FNewSheet
+	{
+		FString Name;
+		FString Error;
+		TArray<TSharedPtr<FString>> Types;
+		int32 Type = 0;
+		bool bOk = false;
+	};
+	TSharedRef<FNewSheet> Choice = MakeShared<FNewSheet>();
+	for (const FAcbGameSheet& Sheet : UAcbEditorSettings::GameSheets())
+	{
+		Choice->Types.Add(MakeShared<FString>(Sheet.Label));
+	}
+
+	auto Check = [Choice]() -> FString
+	{
+		const FString Name = Choice->Name.TrimStartAndEnd();
+		if (Name.IsEmpty() || FAcbEditorSession::FromUtf8(AcbCore::AcbDocument::SanitizeCueName(FAcbEditorSession::ToUtf8(Name))) != Name)
+		{
+			return TEXT("Use only letters, digits and _.");
+		}
+		if (UAcbEditorSettings::IsGameSheet(Name))
+		{
+			return TEXT("The game has a cue sheet with that name.");
+		}
+		const FString Existing = AcbImportBridge::FindCueSheetFolder(Name);
+		if (!Existing.IsEmpty())
+		{
+			return FString::Printf(TEXT("%s is already in %s."), *Name, *Existing);
+		}
+		if (FPackageName::DoesPackageExist(UAcbEditorSettings::GameSheetFolder(UAcbEditorSettings::GameSheets()[Choice->Type]) / Name))
+		{
+			return TEXT("The folder already has an asset with that name.");
+		}
+		const FString File = GetDefault<UAcbEditorSettings>()->GetOutputDirectory() / Name + TEXT(".acb");
+		if (FPaths::FileExists(File))
+		{
+			return File + TEXT(" exists already. Open it, or use another name.");
+		}
+		return FString();
+	};
+
+	TSharedRef<SWindow> Window = SNew(SWindow)
+		.Title(LOCTEXT("NewSheetTitle", "New cue sheet"))
+		.ClientSize(FVector2D(480.f, 160.f))
+		.SupportsMinimize(false)
+		.SupportsMaximize(false);
+	TWeakPtr<SWindow> WeakWindow = Window;
+	auto CloseWindow = [WeakWindow]()
+	{
+		if (TSharedPtr<SWindow> Open = WeakWindow.Pin())
+		{
+			Open->RequestDestroyWindow();
+		}
+	};
+	Window->SetContent(
+		SNew(SBorder).BorderImage(FEditorStyle::GetBrush("ToolPanel.GroupBorder")).Padding(12.f)
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				MakeRow(LOCTEXT("NewSheetName", "Name"), MakeTextField(&Choice->Name, LOCTEXT("NewSheetNameHint", "mymod_music")),
+					LOCTEXT("NewSheetNameTip", "Unique to your mod: two sheets with the same name overwrite each other."))
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				MakeRow(LOCTEXT("NewSheetType", "Sound type"),
+					SNew(STextComboBox)
+					.OptionsSource(&Choice->Types)
+					.InitiallySelectedItem(Choice->Types[0])
+					.OnSelectionChanged_Lambda([Choice](TSharedPtr<FString> V, ESelectInfo::Type)
+					{
+						Choice->Type = FMath::Max(0, Choice->Types.IndexOfByKey(V));
+					}),
+					LOCTEXT("NewSheetTypeTip", "One sheet per type: a mod with music and chants has two."))
+			]
+			+ SVerticalBox::Slot().FillHeight(1.f).Padding(0, 6, 0, 0)
+			[
+				SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FLinearColor(1.f, 0.35f, 0.25f))
+				.Text_Lambda([Choice]() { return FText::FromString(Choice->Error); })
+			]
+			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)
+				[
+					SNew(SButton).Text(LOCTEXT("NewSheetCreate", "Create"))
+					.ButtonStyle(&FEditorStyle::Get(), "FlatButton.Success")
+					.ForegroundColor(FLinearColor::White)
+					.OnClicked_Lambda([Choice, Check, CloseWindow]()
+					{
+						Choice->Error = Check();
+						if (Choice->Error.IsEmpty())
+						{
+							Choice->bOk = true;
+							CloseWindow();
+						}
+						return FReply::Handled();
+					})
+				]
+				+ SHorizontalBox::Slot().AutoWidth()
+				[
+					SNew(SButton).Text(LOCTEXT("NewSheetCancel", "Cancel"))
+					.OnClicked_Lambda([CloseWindow]() { CloseWindow(); return FReply::Handled(); })
+				]
+			]
+		]);
+	GEditor->EditorAddModalWindow(Window);
+	if (!Choice->bOk)
+	{
+		return;
+	}
+
+	StopPreview();
+	const FString Name = Choice->Name.TrimStartAndEnd();
+	const FAcbGameSheet& Type = UAcbEditorSettings::GameSheets()[Choice->Type];
+	FString Error;
+	if (!Session.NewSheet(UAcbEditorSettings::GameSheetSettingsFile(Type), Name, Error))
+	{
+		AddLog(TEXT("ERROR: ") + Error);
+		return;
+	}
+	ClearPending();
+	GetMutableDefault<UAcbEditorSettings>()->RememberOwnSheet(Name, Type);
+	ImportFolder = UAcbEditorSettings::GameSheetFolder(Type);
+	TemplateCueName.Reset();
+	AudioSourceName.Reset();
+	RefreshPresets();
+	RefreshCategories();
+	Refresh();
+	AddLog(FString::Printf(TEXT("New cue sheet %s in %s. Add audio, then Save."), *Name, *ImportFolder));
 }
 
 void SAcbEditor::OpenSettings()
@@ -1236,6 +1427,11 @@ void SAcbEditor::OpenForImportFolder(const FString& ContentFolder)
 
 void SAcbEditor::SetImportFolder(const FString& ContentFolder)
 {
+	if (Session.HasTemplate())
+	{
+		AddLog(FString::Printf(TEXT("%s always goes into %s."), *Session.GetCueSheetName(), *ImportFolder));
+		return;
+	}
 	ImportFolder = ContentFolder;
 	AddLog(TEXT("Import folder: ") + ContentFolder);
 }
@@ -1278,6 +1474,17 @@ void SAcbEditor::OnSaveClicked(bool bImport)
 	}
 	StopPreview();
 	const UAcbEditorSettings* Settings = GetDefault<UAcbEditorSettings>();
+	if (Session.Doc().CueCount() == 0)
+	{
+		AddLog(TEXT("ERROR: the cue sheet has no cues yet."));
+		return;
+	}
+	const TArray<FString> GameNames = Session.GetGameCueNames();
+	if (GameNames.Num() > 0)
+	{
+		AddLog(TEXT("ERROR: the game has cues with these names, rename yours: ") + FString::Join(GameNames, TEXT(", ")));
+		return;
+	}
 	const uint64 Estimate = Session.EstimateOutputAcbSize(*Settings);
 	FString CueSheetFolder;
 	if (bImport && Estimate > FAcbEditorSession::CriImportLimit)
@@ -1300,6 +1507,10 @@ void SAcbEditor::OnSaveClicked(bool bImport)
 		}
 		CueSheetFolder = ImportFolder;
 		AddLog(TEXT("Importing into ") + CueSheetFolder);
+		if (UAcbEditorSettings::IsGameSheet(Session.GetCueSheetName()))
+		{
+			AddLog(FString::Printf(TEXT("warning: %s is the game's own cue sheet, so only one mod's copy of it works. New... makes a sheet of your own."), *Session.GetCueSheetName()));
+		}
 	}
 
 	AddLog(TEXT("---- save"));
@@ -1389,12 +1600,6 @@ void SAcbEditor::AddTrack()
 		AddLog(TEXT("ERROR: pick the audio file first."));
 		return;
 	}
-	const int32 Template = GetTemplateCueIndex();
-	if (!TemplateCueName.IsEmpty() && Template == INDEX_NONE)
-	{
-		AddLog(TEXT("ERROR: no cue named '") + TemplateCueName + TEXT("' (Copy from)."));
-		return;
-	}
 	TArray<FAcbCueTemplate> Cues;
 	for (const TSharedPtr<FAcbCueTemplate>& Row : CueTemplates)
 	{
@@ -1402,7 +1607,7 @@ void SAcbEditor::AddTrack()
 	}
 	FString Message;
 	TArray<FString> Names;
-	if (Report(Session.AddTrack(NewAudioFile, Cues, Template, bLoopNewTrack, Message, &Names), Message))
+	if (Report(Session.AddTrack(NewAudioFile, Cues, TemplateCueName, bLoopNewTrack, Message, &Names), Message))
 	{
 		TMap<FString, FString> CueMap;
 		for (int32 Index = 0; Index < CueTemplates.Num() && Index < Names.Num(); ++Index)
@@ -1426,7 +1631,9 @@ void SAcbEditor::AddTrack()
 			AcbTableRows::FPlannedRow Row = *Candidate;
 			AcbTableRows::SetCues(Row, CueMap);
 			AcbTableRows::Merge(PendingRows, Row);
-			AddLog(FString::Printf(TEXT("%s: a copy of row %s (%s -> %s) is added on Save."), *Row.TableName, *Row.TemplateRow.ToString(), *Row.From, *Row.To));
+			AddLog(Row.bReplace
+				? FString::Printf(TEXT("%s: %d row(s) get the new cue on Save."), *Row.TableName, Row.UsingRows.Num())
+				: FString::Printf(TEXT("%s: a copy of row %s (%s -> %s) is added on Save."), *Row.TableName, *Row.TemplateRow.ToString(), *Row.From, *Row.To));
 		}
 		for (const TSharedPtr<AcbTableRows::FPlannedRow>& Candidate : TableCandidates)
 		{

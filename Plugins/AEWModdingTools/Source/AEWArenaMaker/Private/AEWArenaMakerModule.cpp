@@ -11,10 +11,12 @@
 #include "Engine/World.h"
 #include "AEWTableUtils.h"
 #include "SArenaMakerPanel.h"
+#include "SRingLookPanel.h"
 
 #define LOCTEXT_NAMESPACE "AEWArenaMaker"
 
 static const FName ArenaTemplateTabName(TEXT("AEWArenaMaker"));
+static const FName RingLookTabName(TEXT("AEWRingLook"));
 
 class FAEWArenaMakerModule : public IModuleInterface
 {
@@ -27,12 +29,19 @@ public:
 			.SetTooltipText(LOCTEXT("TabTip", "Create new arenas from templates"))
 			.SetMenuType(ETabSpawnerMenuType::Hidden);
 
+		FGlobalTabmanager::Get()->RegisterNomadTabSpawner(RingLookTabName,
+			FOnSpawnTab::CreateRaw(this, &FAEWArenaMakerModule::SpawnRingLookTab))
+			.SetDisplayName(LOCTEXT("RingLookTitle", "Ring Editor"))
+			.SetTooltipText(LOCTEXT("RingLookTabTip", "Shape, textures, models and colours of the open arena's ring"))
+			.SetMenuType(ETabSpawnerMenuType::Hidden);
+
 		UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FAEWArenaMakerModule::RegisterMenus));
 
 		FAssetRegistryModule& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
 		RemovedHandle = AssetRegistry.Get().OnAssetRemoved().AddRaw(this, &FAEWArenaMakerModule::OnAssetRemoved);
 		SaveHandle = FEditorDelegates::PostSaveWorld.AddRaw(this, &FAEWArenaMakerModule::OnPostSaveWorld);
 		OpenedHandle = FEditorDelegates::OnMapOpened.AddRaw(this, &FAEWArenaMakerModule::OnMapOpened);
+		UAEWArenaTools::RegisterRingTypeLookHooks();
 		if (!IsRunningCommandlet() && !GetDefault<UAEWArenaMakerSettings>()->bExistingArenasConverted)
 		{
 			PassTickHandle = FTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FAEWArenaMakerModule::ProcessPass), 2.f);
@@ -43,6 +52,7 @@ public:
 	{
 		FEditorDelegates::PostSaveWorld.Remove(SaveHandle);
 		FEditorDelegates::OnMapOpened.Remove(OpenedHandle);
+		UAEWArenaTools::UnregisterRingTypeLookHooks();
 		if (PassTickHandle.IsValid())
 		{
 			FTicker::GetCoreTicker().RemoveTicker(PassTickHandle);
@@ -72,6 +82,7 @@ public:
 		if (FSlateApplication::IsInitialized())
 		{
 			FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(ArenaTemplateTabName);
+			FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(RingLookTabName);
 		}
 	}
 
@@ -168,6 +179,11 @@ private:
 		return SNew(SDockTab).TabRole(ETabRole::NomadTab)[ SNew(SArenaMakerPanel) ];
 	}
 
+	TSharedRef<SDockTab> SpawnRingLookTab(const FSpawnTabArgs&)
+	{
+		return SNew(SDockTab).TabRole(ETabRole::NomadTab)[ SNew(SRingLookPanel) ];
+	}
+
 	void RegisterMenus()
 	{
 		FToolMenuOwnerScoped OwnerScoped(this);
@@ -182,6 +198,11 @@ private:
 		const AEWMenus::FSection Camera{ TEXT("Camera"), LOCTEXT("CameraGroup", "Camera"), 1 };
 		const AEWMenus::FSection Barricades{ TEXT("Barricades"), LOCTEXT("BarricadesGroup", "Barricades"), 2 };
 		const AEWMenus::FSection Crowd{ TEXT("Crowd"), LOCTEXT("CrowdGroup", "Crowd"), 3 };
+		const AEWMenus::FSection RingGroup{ TEXT("Ring"), LOCTEXT("RingGroup", "Ring"), 4 };
+		AEWMenus::AddEntry(Arena, RingGroup, 0, "AEWArenaRingLook",
+			LOCTEXT("RingLook", "Ring Editor"),
+			LOCTEXT("RingLookTip", "Everything about the open arena's ring: its shape, textures, models and colours."),
+			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::OpenRingLook(); })));
 		AEWMenus::AddEntry(Arena, Overrides, 0, "AEWArenaStartMarkers",
 			LOCTEXT("StartMarkers", "Add Start Markers"),
 			LOCTEXT("StartMarkersTip", "Place markers to move the player and referee starts in this arena."),

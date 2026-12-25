@@ -3,6 +3,8 @@
 #include "DataTableEditorUtils.h"
 #include "Engine/CompositeDataTable.h"
 #include "Engine/DataTable.h"
+#include "FileHelpers.h"
+#include "Misc/PackageName.h"
 #include "Misc/OutputDeviceNull.h"
 #include "ToolMenus.h"
 
@@ -176,6 +178,130 @@ namespace AEWTables
 			}
 			Composite->MarkPackageDirty();
 		}
+	}
+
+	FMapProperty* GetArenaMap(const UScriptStruct* Struct)
+	{
+		for (TFieldIterator<FMapProperty> It(Struct); Struct && It; ++It)
+		{
+			const FByteProperty* Key = CastField<FByteProperty>(It->KeyProp);
+			if (Key && Key->Enum && Key->Enum->GetName() == TEXT("EArenaID"))
+			{
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	int32 FilterArenaMap(const FMapProperty* Map, uint8* Row, TFunctionRef<bool(int64)> Keep, int32* OutRemoved)
+	{
+		FScriptMapHelper Helper(Map, Map->ContainerPtrToValuePtr<void>(Row));
+		int32 Left = 0;
+		int32 Removed = 0;
+		for (int32 i = Helper.GetMaxIndex() - 1; i >= 0; --i)
+		{
+			if (!Helper.IsValidIndex(i) || *Helper.GetKeyPtr(i) < GameArenas)
+			{
+				continue;
+			}
+			if (Keep(*Helper.GetKeyPtr(i)))
+			{
+				++Left;
+			}
+			else
+			{
+				Helper.RemoveAt(i);
+				++Removed;
+			}
+		}
+		if (Removed > 0)
+		{
+			Helper.Rehash();
+		}
+		if (OutRemoved)
+		{
+			*OutRemoved = Removed;
+		}
+		return Left;
+	}
+
+	bool GetArenaSwapTables(UDataTable*& OutComposite, UDataTable*& OutOriginal, UDataTable*& OutNew)
+	{
+		OutOriginal = nullptr;
+		OutNew = nullptr;
+		const TCHAR* Path = TEXT("/Game/GameData/Assets/DataTable/Cutscene/DT_ConvertEntranceCutsceneList.DT_ConvertEntranceCutsceneList");
+		OutComposite = FPackageName::DoesPackageExist(FPackageName::ObjectPathToPackageName(FString(Path))) ? LoadObject<UCompositeDataTable>(nullptr, Path, nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr;
+		for (UDataTable* Parent : GetParents(OutComposite))
+		{
+			(Parent->GetName().EndsWith(TEXT("_New")) ? OutNew : OutOriginal) = Parent;
+		}
+		return OutOriginal && OutNew && OutOriginal->GetRowStruct() && OutNew->GetRowStruct() == OutOriginal->GetRowStruct();
+	}
+
+	int32 MoveArenaSwaps()
+	{
+		UDataTable* Composite = nullptr;
+		UDataTable* Original = nullptr;
+		UDataTable* New = nullptr;
+		if (!GetArenaSwapTables(Composite, Original, New))
+		{
+			return 0;
+		}
+		const UScriptStruct* Struct = Original->GetRowStruct();
+		const FMapProperty* Map = GetArenaMap(Struct);
+		if (!Map)
+		{
+			return 0;
+		}
+		TArray<FName> Names;
+		Original->GetRowMap().GetKeys(Names);
+		int32 Moved = 0;
+		for (const FName Name : Names)
+		{
+			uint8* Row = Original->FindRowUnchecked(Name);
+			FRowBuffer Before(Struct, Row);
+			int32 Count = 0;
+			FilterArenaMap(Map, Row, [](int64) { return false; }, &Count);
+			if (Count == 0)
+			{
+				continue;
+			}
+			++Moved;
+			if (uint8* Existing = New->FindRowUnchecked(Name))
+			{
+				FScriptMapHelper From(Map, Map->ContainerPtrToValuePtr<void>(Before.Memory));
+				FScriptMapHelper To(Map, Map->ContainerPtrToValuePtr<void>(Existing));
+				for (int32 i = 0; i < From.GetMaxIndex(); ++i)
+				{
+					if (From.IsValidIndex(i) && *From.GetKeyPtr(i) >= GameArenas)
+					{
+						To.AddPair(From.GetKeyPtr(i), From.GetValuePtr(i));
+					}
+				}
+			}
+			else
+			{
+				New->AddRow(Name, Before.AsRow());
+			}
+			if (FScriptMapHelper(Map, Map->ContainerPtrToValuePtr<void>(Row)).Num() == 0)
+			{
+				Original->RemoveRow(Name);		// not one of the game's rows
+			}
+		}
+		if (Moved > 0)
+		{
+			TArray<UPackage*> ToSave;
+			for (UDataTable* Table : { Original, New })
+			{
+				Table->MarkPackageDirty();
+				Table->HandleDataTableChanged();
+				ToSave.Add(Table->GetOutermost());
+			}
+			RefreshComposite(Composite);
+			ToSave.Add(Composite->GetOutermost());
+			UEditorLoadingAndSavingUtils::SavePackages(ToSave, false);
+		}
+		return Moved;
 	}
 
 	void MakeUnlocked(const UScriptStruct* Struct, void* Row)

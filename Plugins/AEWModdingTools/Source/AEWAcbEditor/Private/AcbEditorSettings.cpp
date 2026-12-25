@@ -1,13 +1,13 @@
 #include "AcbEditorSettings.h"
 
+#include "Interfaces/IPluginManager.h"
 #include "Misc/Paths.h"
 
 #include <initializer_list>
 
-UAcbEditorSettings::UAcbEditorSettings()
+static TArray<FAcbRowTable> MakeBuiltInRowTables()
 {
-	BaseUnlockTable = FSoftObjectPath(TEXT("/Game/GameData/Assets/DataTable/Unlockable/DT_UnlockableItemParam.DT_UnlockableItemParam"));
-
+	TArray<FAcbRowTable> Tables;
 	struct FUnlockDef
 	{
 		const TCHAR* Table;
@@ -18,7 +18,7 @@ UAcbEditorSettings::UAcbEditorSettings()
 	const FUnlockDef MusicUnlock{ TEXT("DT_UnlockableItemParam_Music"), 9900000, 9999999 };
 	const FUnlockDef SoundUnlock{ TEXT("DT_UnlockableItemParam_Sound"), 9800000, 9899999 };
 	const FUnlockDef VoiceUnlock{ TEXT("DT_UnlockableItemParam_WrestlerParts"), 3710013, 3710999 };
-	auto Add = [this](const TCHAR* Name, const TCHAR* Folder, const TCHAR* Table, int32 FirstID, int32 LastID, const FUnlockDef& Unlock)
+	auto Add = [&Tables](const TCHAR* Name, const TCHAR* Folder, const TCHAR* Table, int32 FirstID, int32 LastID, const FUnlockDef& Unlock, bool bReplaceRows = false)
 	{
 		FAcbRowTable Row;
 		Row.Name = Name;
@@ -27,13 +27,14 @@ UAcbEditorSettings::UAcbEditorSettings()
 		Row.bNumberedRows = FirstID > 0;
 		Row.FirstID = FirstID;
 		Row.LastID = LastID;
+		Row.bReplaceRows = bReplaceRows;
 		if (Unlock.Table)
 		{
 			Row.UnlockNewTable = FSoftObjectPath(FString::Printf(TEXT("/Game/GameData/Assets/DataTable/Unlockable/New/%s.%s"), Unlock.Table, Unlock.Table));
 			Row.FirstUnlockID = Unlock.FirstID;
 			Row.LastUnlockID = Unlock.LastID;
 		}
-		RowTables.Add(Row);
+		Tables.Add(Row);
 	};
 	Add(TEXT("Music"), TEXT("Sound"), TEXT("DT_MMusicList"), 900001, 999999, MusicUnlock);
 	Add(TEXT("Chants"), TEXT("Sound"), TEXT("DT_MCrowdChant"), 1000, 9999, NoUnlock);
@@ -43,10 +44,46 @@ UAcbEditorSettings::UAcbEditorSettings()
 	Add(TEXT("RA Base"), TEXT("Sound"), TEXT("DT_MRABase"), 9000, 9999, NoUnlock);
 	Add(TEXT("SFX"), TEXT("Sound"), TEXT("DT_MSfxList"), 90000, 99999, NoUnlock);
 	Add(TEXT("Voice Notify"), TEXT("Sound"), TEXT("DT_GameAudio_VO_CustomNotify"), 10013, 10999, NoUnlock);
-	Add(TEXT("SFX Notify"), TEXT("Sound"), TEXT("DT_GameAudio_SFX_CustomNotify"), 0, 0, NoUnlock);
+	Add(TEXT("SFX Notify"), TEXT("Sound"), TEXT("DT_GameAudio_SFX_CustomNotify"), 0, 0, NoUnlock, true);
 	Add(TEXT("By Wrestler"), TEXT("Sound"), TEXT("DT_Sound_ByWrestlerID"), 1000, 9999, NoUnlock);
 	Add(TEXT("Voice Types"), TEXT("Create"), TEXT("DT_VoiceTypeList"), 10013, 10999, VoiceUnlock);
-	Add(TEXT("SS Damage"), TEXT("SSMode/Sound"), TEXT("DT_SSDamageSEData"), 0, 0, NoUnlock);
+	Add(TEXT("SS Damage"), TEXT("SSMode/Sound"), TEXT("DT_SSDamageSEData"), 0, 0, NoUnlock, true);
+	Add(TEXT("Weapons"), TEXT("Weapon"), TEXT("DT_Weapon"), 0, 0, NoUnlock, true);
+	Add(TEXT("Strikes"), TEXT("Assets"), TEXT("DT_AudioSingleReaction"), 0, 0, NoUnlock, true);
+	Add(TEXT("Entrance Effects"), TEXT("Cutscene"), TEXT("DT_ELEntranceCutsceneParticleData"), 0, 0, NoUnlock, true);
+	Add(TEXT("SS Effects"), TEXT("SSMode/Effect"), TEXT("DT_SSEffectParam"), 0, 0, NoUnlock, true);
+	Add(TEXT("SS Guns"), TEXT("SSMode/Weapon"), TEXT("DT_SSWeaponGunParam"), 0, 0, NoUnlock, true);
+	Add(TEXT("SS Throwables"), TEXT("SSMode/Weapon"), TEXT("DT_SSWeaponThrowParam"), 0, 0, NoUnlock, true);
+	return Tables;
+}
+
+UAcbEditorSettings::UAcbEditorSettings()
+{
+	BaseUnlockTable = FSoftObjectPath(TEXT("/Game/GameData/Assets/DataTable/Unlockable/DT_UnlockableItemParam.DT_UnlockableItemParam"));
+	RowTables = MakeBuiltInRowTables();
+}
+
+void UAcbEditorSettings::PostInitProperties()
+{
+	Super::PostInitProperties();
+	const int32 CurrentVersion = 1;
+	if (RowTablesVersion >= CurrentVersion)
+	{
+		return;
+	}
+	for (const FAcbRowTable& BuiltIn : MakeBuiltInRowTables())
+	{
+		FAcbRowTable* Saved = RowTables.FindByPredicate([&BuiltIn](const FAcbRowTable& Row) { return Row.Table == BuiltIn.Table; });
+		if (!Saved)
+		{
+			RowTables.Add(BuiltIn);
+		}
+		else if (BuiltIn.bReplaceRows)
+		{
+			Saved->bReplaceRows = true;
+		}
+	}
+	RowTablesVersion = CurrentVersion;
 }
 
 namespace AcbEditorPresetsLocal
@@ -184,6 +221,70 @@ TArray<FAcbCuePreset> UAcbEditorSettings::GetPresetsFor(const FString& CueSheetN
 		}
 	}
 	return Result;
+}
+
+const TArray<FAcbGameSheet>& UAcbEditorSettings::GameSheets()
+{
+	static const TArray<FAcbGameSheet> Sheets = {
+		{ TEXT("music"), TEXT("Music"), TEXT("Music") },
+		{ TEXT("ra"), TEXT("Ring announcer"), TEXT("RingAnnounce") },
+		{ TEXT("crowd"), TEXT("Crowd and chants"), TEXT("Crowd") },
+		{ TEXT("generic_roster"), TEXT("Wrestler voices"), TEXT("Voice/Generic_Roster") },
+		{ TEXT("exclusive_roster"), TEXT("Catchphrases and taunts"), TEXT("Voice/Exclusive_Roster") },
+		{ TEXT("referee"), TEXT("Referee"), TEXT("Voice/Referee_Vo") },
+		{ TEXT("voice"), TEXT("Career and other voices"), TEXT("Voice") },
+		{ TEXT("ingame_sfx"), TEXT("Match sounds"), TEXT("SFX/In_Game") },
+		{ TEXT("gimmick"), TEXT("Weapons and gimmicks"), TEXT("SFX/Gimmick") },
+		{ TEXT("menu_ui"), TEXT("Menu sounds"), TEXT("SFX/Menu_UI") } };
+	return Sheets;
+}
+
+FString UAcbEditorSettings::GameSheetFolder(const FAcbGameSheet& Sheet)
+{
+	return FString(TEXT("/Game/GameData/Assets/Audio/")) + Sheet.Folder;
+}
+
+FString UAcbEditorSettings::GameSheetSettingsFile(const FAcbGameSheet& Sheet)
+{
+	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("AEWModdingTools"));
+	return Plugin.IsValid()
+		? FPaths::ConvertRelativePathToFull(Plugin->GetBaseDir() / TEXT("Resources/CueSettings") / Sheet.Name + TEXT(".acb"))
+		: FString();
+}
+
+bool UAcbEditorSettings::IsGameSheet(const FString& CueSheetName)
+{
+	for (const FAcbGameSheet& Sheet : GameSheets())
+	{
+		if (CueSheetName.Equals(Sheet.Name, ESearchCase::IgnoreCase))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+const FAcbGameSheet* UAcbEditorSettings::FindTypeOf(const FString& CueSheetName, const FString& ContentFolder) const
+{
+	if (CueSheetName.IsEmpty() || IsGameSheet(CueSheetName))
+	{
+		return nullptr;
+	}
+	const FAcbOwnSheet* Own = OwnSheets.FindByPredicate([&CueSheetName](const FAcbOwnSheet& Sheet) { return Sheet.Name.Equals(CueSheetName, ESearchCase::IgnoreCase); });
+	return GameSheets().FindByPredicate([Own, &ContentFolder](const FAcbGameSheet& Sheet)
+	{
+		return Own ? Own->Type.Equals(Sheet.Name, ESearchCase::IgnoreCase) : GameSheetFolder(Sheet).Equals(ContentFolder, ESearchCase::IgnoreCase);
+	});
+}
+
+void UAcbEditorSettings::RememberOwnSheet(const FString& CueSheetName, const FAcbGameSheet& Type)
+{
+	OwnSheets.RemoveAll([&CueSheetName](const FAcbOwnSheet& Sheet) { return Sheet.Name.Equals(CueSheetName, ESearchCase::IgnoreCase); });
+	FAcbOwnSheet Sheet;
+	Sheet.Name = CueSheetName;
+	Sheet.Type = Type.Name;
+	OwnSheets.Add(Sheet);
+	SaveConfig();
 }
 
 FString UAcbEditorSettings::GetOutputDirectory() const
