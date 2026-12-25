@@ -1,0 +1,59 @@
+{
+	"version": 1,
+	"rows": {
+		"/Game/GameData/Assets/DataTable/Customize/New/DT_PartsCategory_New.DT_PartsCategory_New": {
+			"WrestlerBody": "/Game/GameData/Resources/Models/Create/Chara/Bodies/Hider/PAL_Head_Invisible"
+		},
+		"/Game/GameData/Assets/DataTable/Menu/GameSettings/New/DT_GameSettings_RuleList.DT_GameSettings_RuleList": {
+			"RB_KIND": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_FOR": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_KO": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_FINISH": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_TORNADO": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_ELIM": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_OPPONENTS": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_OTTR": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_PIN": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_SUB": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_ANYWHERE": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_DQ": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_COUNT": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_ROPE": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_TIME": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_REF": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_WEAPONS": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_WIRE": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_LADDER": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_INRING": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_HEALTH": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_MOMENTUM": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_STUN": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_DOUBLE": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_TAGMOVES": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_COMBO": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_CHOP": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_CHAIN": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"RB_ENTRANCE": "/Game/GameData/Assets/DataTable/PAL_DataTables"
+		},
+		"/Game/GameData/Assets/DataTable/Menu/GameSettings/New/DT_GameSettings_TabList_New.DT_GameSettings_TabList_New": {
+			"NewRow_4": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"NewRow_5": "/Game/GameData/Assets/DataTable/PAL_DataTables"
+		},
+		"/Game/GameData/Assets/DataTable/Menu/MainMenu/New/DT_MainMenu_MenuExhibition_New.DT_MainMenu_MenuExhibition_New": {
+			"1on1": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"2on2": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"3way": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"4way": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"Casino": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"Exoplode": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"Ladder": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"Slobberknocker": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"StadiumStampede": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"LocalTournament": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"Tournament": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"MiniGame": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"Training": "/Game/GameData/Assets/DataTable/PAL_DataTables",
+			"CasinoBattleRoyale": "/Game/GameData/Assets/DataTable/PAL_DataTables"
+		}
+	}
+}
