@@ -17,10 +17,10 @@ public:
 	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (AllowedClasses = "Skeleton", ToolTip = "The animation is imported onto this skeleton."))
 	FSoftObjectPath Skeleton;
 
-	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (AllowedClasses = "LevelSequence", DisplayName = "Template Sequence", ToolTip = "Level Sequence copied for each new entrance (cameras, fades). It is stretched to the animation length."))
+	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (AllowedClasses = "LevelSequence", DisplayName = "Template Sequence", ToolTip = "Level Sequence copied for each new entrance."))
 	FSoftObjectPath TemplateSequence;
 
-	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (ContentDir, DisplayName = "Entrance Folder", ToolTip = "Each entrance gets <folder>/000_<ID>/ with the sequence, and FBX/ with the animation and montage."))
+	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (ContentDir, DisplayName = "Entrance Folder", ToolTip = "Each entrance gets its own 000_<ID> folder here."))
 	FDirectoryPath EntranceFolder;
 
 	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (AllowedClasses = "DataTable", DisplayName = "Entrance Table", ToolTip = "New entrance rows go here. Must be a parent of Base Entrance Table."))
@@ -35,10 +35,10 @@ public:
 	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (AllowedClasses = "DataTable", DisplayName = "Base Unlock Table", ToolTip = "Composite unlock table the game reads."))
 	FSoftObjectPath BaseUnlockTable;
 
-	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (DisplayName = "Entrance Template Row", ToolTip = "Row copied for the defaults of a new entrance row. Empty = the first stage entrance found."))
+	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (DisplayName = "Entrance Template Row", ToolTip = "Row copied for new entrances. Empty = first stage entrance."))
 	FName EntranceTemplateRow;
 
-	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (DisplayName = "Unlock Template Row", ToolTip = "Unlock row copied for a new entrance. Empty or missing = the first EntranceMotion item found."))
+	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (DisplayName = "Unlock Template Row", ToolTip = "Unlock row copied for new entrances. Empty = first EntranceMotion item."))
 	FName UnlockTemplateRow;
 
 	UPROPERTY(EditAnywhere, config, Category = "IDs")
@@ -56,7 +56,7 @@ public:
 	UPROPERTY(EditAnywhere, config, Category = "Sequence", meta = (ClampMin = "0.0", ToolTip = "Seconds before the end where the fade-out event is placed."))
 	float FadeOutSeconds = 0.5f;
 
-	UPROPERTY(EditAnywhere, config, Category = "Sequence", meta = (DisplayName = "Stretch Template", ToolTip = "Scale all keys and sections of the template to the new length. Off: only the end is moved."))
+	UPROPERTY(EditAnywhere, config, Category = "Sequence", meta = (DisplayName = "Stretch Template", ToolTip = "Stretch the template to the animation length. Off = only move the end."))
 	bool bStretchTemplate = true;
 
 	UPROPERTY(EditAnywhere, config, Category = "Defaults")

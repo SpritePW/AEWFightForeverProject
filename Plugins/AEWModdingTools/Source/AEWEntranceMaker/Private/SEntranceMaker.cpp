@@ -30,7 +30,7 @@ void SEntranceMaker::Construct(const FArguments& InArgs)
 		SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
 		[
-			AEWToolUI::MakeButton(LOCTEXT("Browse", "Pick FBX..."), LOCTEXT("BrowseTip", "The FBX exported by the AEW Entrance Fitter Blender add-on."),
+			AEWToolUI::MakeButton(LOCTEXT("Browse", "Pick FBX..."), LOCTEXT("BrowseTip", "Choose the FBX exported from Blender."),
 				[this]() { BrowseFbx(); })
 		]
 		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
@@ -46,7 +46,7 @@ void SEntranceMaker::Construct(const FArguments& InArgs)
 		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
 		[
 			AEWToolUI::MakePrimaryButton(LOCTEXT("Make", "Make entrance"),
-				LOCTEXT("MakeTip", "Import the animation, make the montage and sequence, add the entrance and unlock rows, label for packaging."),
+				LOCTEXT("MakeTip", "Create the animation, montage, sequence and table rows."),
 				[this]() { DoMake(); }, TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return Tables.IsUsable() && !Request.FbxFile.IsEmpty(); })))
 		]
 		+ SHorizontalBox::Slot().FillWidth(1.f)
@@ -101,7 +101,7 @@ void SEntranceMaker::Construct(const FArguments& InArgs)
 				+ SVerticalBox::Slot().AutoHeight()[ Row(LOCTEXT("Display", "Menu name"), AEWToolUI::MakeTextField(&Request.DisplayName, LOCTEXT("DisplayHint", "e.g. The Rock (2K)")),
 					LOCTEXT("DisplayTip", "Name shown in the entrance menu.")) ]
 				+ SVerticalBox::Slot().AutoHeight()[ Row(LOCTEXT("Short", "Asset name"), AEWToolUI::MakeTextField(&Request.ShortName, LOCTEXT("ShortHint", "e.g. TheRock2K")),
-					LOCTEXT("ShortTip", "Letters and digits only. Used in the asset names A_/AM_/LS_000_<ID>_A_Ent_<name>.")) ]
+					LOCTEXT("ShortTip", "Letters and digits only. Used in the asset names.")) ]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
 					Row(LOCTEXT("EntranceId", "Entrance ID"),
@@ -124,7 +124,7 @@ void SEntranceMaker::Construct(const FArguments& InArgs)
 						SNew(SCheckBox)
 						.IsChecked_Lambda([this]() { return Request.bOverwrite ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 						.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { Request.bOverwrite = State == ECheckBoxState::Checked; }),
-						LOCTEXT("OverwriteTip", "Replace an entrance made earlier with this ID (re-import the animation, refit the sequence, rewrite the rows)."))
+						LOCTEXT("OverwriteTip", "Replace the entrance that has this ID."))
 				])
 		]
 

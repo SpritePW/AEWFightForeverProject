@@ -110,7 +110,7 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 		]
 		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 0, 0)
 		[
-			AEWToolUI::MakeButton(LOCTEXT("RingLook", "Ring editor"), LOCTEXT("RingLookTip", "Change the open arena's ring: shape, textures, models and colours."),
+			AEWToolUI::MakeButton(LOCTEXT("RingLook", "Ring editor"), LOCTEXT("RingLookTip", "Edit the open arena's ring."),
 				[]() { UAEWArenaTools::OpenRingLook(); })
 		]
 		+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)

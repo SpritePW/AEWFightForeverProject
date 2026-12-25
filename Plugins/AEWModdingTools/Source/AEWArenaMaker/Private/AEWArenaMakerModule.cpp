@@ -32,7 +32,7 @@ public:
 		FGlobalTabmanager::Get()->RegisterNomadTabSpawner(RingLookTabName,
 			FOnSpawnTab::CreateRaw(this, &FAEWArenaMakerModule::SpawnRingLookTab))
 			.SetDisplayName(LOCTEXT("RingLookTitle", "Ring Editor"))
-			.SetTooltipText(LOCTEXT("RingLookTabTip", "Shape, textures, models and colours of the open arena's ring"))
+			.SetTooltipText(LOCTEXT("RingLookTabTip", "Edit the open arena's ring"))
 			.SetMenuType(ETabSpawnerMenuType::Hidden);
 
 		UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FAEWArenaMakerModule::RegisterMenus));
@@ -201,7 +201,7 @@ private:
 		const AEWMenus::FSection RingGroup{ TEXT("Ring"), LOCTEXT("RingGroup", "Ring"), 4 };
 		AEWMenus::AddEntry(Arena, RingGroup, 0, "AEWArenaRingLook",
 			LOCTEXT("RingLook", "Ring Editor"),
-			LOCTEXT("RingLookTip", "Everything about the open arena's ring: its shape, textures, models and colours."),
+			LOCTEXT("RingLookTip", "Edit the open arena's ring: shape, textures, models and colours."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::OpenRingLook(); })));
 		AEWMenus::AddEntry(Arena, Overrides, 0, "AEWArenaStartMarkers",
 			LOCTEXT("StartMarkers", "Add Start Markers"),

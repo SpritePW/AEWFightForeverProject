@@ -107,44 +107,44 @@ namespace
 	};
 
 	const FRingLookLabel RingLookLabels[] = {
-		{ TEXT("ApronClass"), TEXT("Apron model"), TEXT("The apron used on every side. None = leave the ring as it is.") },
-		{ TEXT("RingMatClass"), TEXT("Mat model"), TEXT("The ring mat. None = leave the ring as it is.") },
-		{ TEXT("TurnbuckleRow1Class"), TEXT("Top pad model"), TEXT("The top pad in every corner. None = leave the ring as it is.") },
-		{ TEXT("TurnbuckleRow2Class"), TEXT("Middle pad model"), TEXT("The middle pad in every corner. None = leave the ring as it is.") },
-		{ TEXT("TurnbuckleRow3Class"), TEXT("Bottom pad model"), TEXT("The bottom pad in every corner. None = leave the ring as it is.") },
-		{ TEXT("CornerPostClass"), TEXT("Corner post model"), TEXT("The post in every corner. None = leave the ring as it is.") },
-		{ TEXT("CornerJointClass"), TEXT("Corner joint model"), TEXT("The metal parts between the ropes and the posts. None = leave the ring as it is.") },
-		{ TEXT("Rope1Color"), TEXT("Top rope colour"), nullptr },
-		{ TEXT("Rope2Color"), TEXT("Middle rope colour"), nullptr },
-		{ TEXT("Rope3Color"), TEXT("Bottom rope colour"), nullptr },
-		{ TEXT("PostColor"), TEXT("Corner post colour"), nullptr },
-		{ TEXT("CornerJointColor"), TEXT("Corner joint colour"), nullptr },
-		{ TEXT("MatLogoTexture"), TEXT("Mat logo texture"), TEXT("Texture shown on the mat. Its transparent parts show the mat.") },
-		{ TEXT("OctagonFadeAmount"), TEXT("Cage visibility towards the camera"), TEXT("How much of the cage's near side stays visible: 0 = gone, 1 = solid, -1 = the mod's own setting.") },
-		{ TEXT("RopeDistance"), TEXT("Ring size (centre to ropes, cm)"), nullptr },
-		{ TEXT("Rotation"), TEXT("Turn the ring (degrees)"), nullptr },
-		{ TEXT("PostInset"), TEXT("Move corner posts inwards (cm)"), nullptr },
-		{ TEXT("PadOutset"), TEXT("Move turnbuckle pads outwards (cm)"), nullptr },
-		{ TEXT("RopeOutset"), TEXT("Move ropes outwards (cm)"), nullptr },
-		{ TEXT("StepAngle1"), TEXT("Direction of the first steps (degrees)"), nullptr },
-		{ TEXT("StepAngle2"), TEXT("Direction of the second steps (degrees)"), nullptr },
-		{ TEXT("MatUvTurn"), TEXT("Turn the mat texture (0/90/180/270)"), nullptr },
-		{ TEXT("RingSides"), TEXT("Ring sides (set by the tool)"), nullptr },
-		{ TEXT("ArenaLevelName"), TEXT("Arena level name (empty = this level)"), nullptr },
+		{ TEXT("ApronClass"), TEXT("Apron model"), TEXT("Apron on every side. None = keep.") },
+		{ TEXT("RingMatClass"), TEXT("Mat model"), TEXT("Ring mat. None = keep.") },
+		{ TEXT("TurnbuckleRow1Class"), TEXT("Top pad model"), TEXT("Top pad in every corner. None = keep.") },
+		{ TEXT("TurnbuckleRow2Class"), TEXT("Middle pad model"), TEXT("Middle pad in every corner. None = keep.") },
+		{ TEXT("TurnbuckleRow3Class"), TEXT("Bottom pad model"), TEXT("Bottom pad in every corner. None = keep.") },
+		{ TEXT("CornerPostClass"), TEXT("Corner post model"), TEXT("Post in every corner. None = keep.") },
+		{ TEXT("CornerJointClass"), TEXT("Corner joint model"), TEXT("Metal parts between ropes and posts. None = keep.") },
+		{ TEXT("Rope1Color"), TEXT("Top rope colour"), TEXT("Alpha 0 = keep.") },
+		{ TEXT("Rope2Color"), TEXT("Middle rope colour"), TEXT("Alpha 0 = keep.") },
+		{ TEXT("Rope3Color"), TEXT("Bottom rope colour"), TEXT("Alpha 0 = keep.") },
+		{ TEXT("PostColor"), TEXT("Corner post colour"), TEXT("Alpha 0 = keep.") },
+		{ TEXT("CornerJointColor"), TEXT("Corner joint colour"), TEXT("Alpha 0 = keep.") },
+		{ TEXT("MatLogoTexture"), TEXT("Mat logo texture"), TEXT("Logo on the mat. Transparent parts show the mat.") },
+		{ TEXT("OctagonFadeAmount"), TEXT("Cage visibility towards the camera"), TEXT("Near side of the cage: 0 = hidden, 1 = solid, -1 = default.") },
+		{ TEXT("RopeDistance"), TEXT("Ring size (centre to ropes, cm)"), TEXT("200-500. For 6 and 8 sides.") },
+		{ TEXT("Rotation"), TEXT("Turn the ring (degrees)"), TEXT("Turns the shape.") },
+		{ TEXT("PostInset"), TEXT("Move corner posts inwards (cm)"), TEXT("Default 51.") },
+		{ TEXT("PadOutset"), TEXT("Move turnbuckle pads outwards (cm)"), TEXT("Default 16.") },
+		{ TEXT("RopeOutset"), TEXT("Move ropes outwards (cm)"), TEXT("Default 16.") },
+		{ TEXT("StepAngle1"), TEXT("Direction of the first steps (degrees)"), TEXT("Steps go to the nearest corner.") },
+		{ TEXT("StepAngle2"), TEXT("Direction of the second steps (degrees)"), TEXT("Steps go to the nearest corner.") },
+		{ TEXT("MatUvTurn"), TEXT("Turn the mat texture (0/90/180/270)"), TEXT("Turns the mat's texture.") },
+		{ TEXT("RingSides"), TEXT("Ring sides (set by the tool)"), TEXT("Ring this look belongs to.") },
+		{ TEXT("ArenaLevelName"), TEXT("Arena level name (empty = this level)"), TEXT("e.g. 01_AEW_Dynamite") },
 	};
 
 	const FRingLookLabel RingLookEndings[] = {
-		{ TEXT("TextureParameter"), TEXT("texture slot name"), TEXT("Which texture of the game's material yours replaces. Empty = picked for you.") },
-		{ TEXT("MaterialSlot"), TEXT("material slot number"), TEXT("Which material slot of the model is changed. 0 = the first.") },
-		{ TEXT("Original"), TEXT("game material (set by the tool)"), nullptr },
-		{ TEXT("Result"), TEXT("final material (set by the tool)"), nullptr },
-		{ TEXT("EditMaterial"), TEXT("Create an Arena item"), TEXT("The item picked in the Create an Arena items grid above.") },
-		{ TEXT("BlendColor"), TEXT("colour"), TEXT("Tints the part. How strongly depends on its material.") },
-		{ TEXT("BlendTexture"), TEXT("logo/pattern texture"), TEXT("Texture laid over the part. Its transparent parts show what is below.") },
-		{ TEXT("Texture"), TEXT("texture"), TEXT("Replaces the design with your texture, on the game's material, or on the Create an Arena item you picked. An item picked for just one corner or side keeps its own look.") },
-		{ TEXT("Material"), TEXT("material"), TEXT("A finished material that replaces the whole look. Used instead of the texture when both are set.") },
-		{ TEXT("Color"), TEXT("colour"), nullptr },
-		{ TEXT("Class"), TEXT("model"), TEXT("None = same as the rest of the ring.") },
+		{ TEXT("TextureParameter"), TEXT("texture slot name"), TEXT("Material texture to replace. Empty = automatic.") },
+		{ TEXT("MaterialSlot"), TEXT("material slot number"), TEXT("Material slot to change. 0 = first.") },
+		{ TEXT("Original"), TEXT("game material (set by the tool)"), TEXT("Clear to read it again.") },
+		{ TEXT("Result"), TEXT("final material (set by the tool)"), TEXT("Material used in game.") },
+		{ TEXT("EditMaterial"), TEXT("Create an Arena item"), TEXT("Item picked in the grid above.") },
+		{ TEXT("BlendColor"), TEXT("colour"), TEXT("Tint. Alpha 0 = keep.") },
+		{ TEXT("BlendTexture"), TEXT("logo/pattern texture"), TEXT("Texture laid over the part.") },
+		{ TEXT("Texture"), TEXT("texture"), TEXT("Replaces the part's texture.") },
+		{ TEXT("Material"), TEXT("material"), TEXT("Replaces the whole material. Used instead of the texture.") },
+		{ TEXT("Color"), TEXT("colour"), TEXT("Alpha 0 = keep.") },
+		{ TEXT("Class"), TEXT("model"), TEXT("None = same as the rest.") },
 	};
 
 	FString RingLookPartName(const FString& Part)
@@ -308,7 +308,7 @@ void SRingLookPanel::Construct(const FArguments& InArgs)
 				.Visibility_Lambda([this]() { return bArenaHasRing && LacksRings() ? EVisibility::Visible : EVisibility::Collapsed; })
 				[
 					AEWToolUI::MakePrimaryButton(LOCTEXT("Make", "Make missing rings"),
-						LOCTEXT("MakeTip", "Makes the ring shapes this arena doesn't have yet. The ones it has stay as they are."),
+						LOCTEXT("MakeTip", "Make the ring shapes this arena doesn't have yet."),
 						[this]() { MakeRings(false); })
 				]
 			]
@@ -323,7 +323,7 @@ void SRingLookPanel::Construct(const FArguments& InArgs)
 				.ContentPadding(FMargin(4.f, 2.f))
 				.VAlign(VAlign_Center)
 				.Visibility_Lambda([this]() { return bCanUseElsewhere ? EVisibility::Visible : EVisibility::Collapsed; })
-				.ToolTipText(LOCTEXT("ElsewhereTip", "Puts what you changed on these rings on the game's own arenas as well."))
+				.ToolTipText(LOCTEXT("ElsewhereTip", "Copy these ring looks to the game's own arenas."))
 				.OnGetMenuContent(this, &SRingLookPanel::MakeArenaMenu)
 				.ButtonContent()
 				[
@@ -336,7 +336,7 @@ void SRingLookPanel::Construct(const FArguments& InArgs)
 				.Visibility_Lambda([this]() { return Shapes.Num() > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
 				[
 					AEWToolUI::MakeButton(LOCTEXT("Rebuild", "Rebuild rings..."),
-						LOCTEXT("RebuildTip", "Makes all the rings again from the 4-sided one. Needed after changing the rope distance in the Arena Maker settings."),
+						LOCTEXT("RebuildTip", "Make every shape again from the 4-sided ring."),
 						[this]() { MakeRings(true); })
 				]
 			]
@@ -347,7 +347,7 @@ void SRingLookPanel::Construct(const FArguments& InArgs)
 			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
 			[
 				MakeTickBox(LOCTEXT("NoRing", "No ring in this arena"),
-					LOCTEXT("NoRingTip", "This arena never has a ring in game, whatever RING TYPE says (count-outs off). The rings stay in the map, hidden."),
+					LOCTEXT("NoRingTip", "Never show a ring in this arena. Turns count-outs off."),
 					[this]() { return bNoRing; }, [](bool bOn) { UAEWArenaTools::SetArenaNoRing(bOn); })
 			]
 			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
@@ -356,13 +356,13 @@ void SRingLookPanel::Construct(const FArguments& InArgs)
 				.Visibility_Lambda([this]() { return Shapes.Num() > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
 				[
 					MakeTickBox(LOCTEXT("Octagon", "Preview the MMA cage"),
-						LOCTEXT("OctagonTip", "Editor only: shows this ring with the cage it gets in MMA RULES matches. Nothing is built into the ring."),
+						LOCTEXT("OctagonTip", "Show the MMA Rules cage. Editor only."),
 						[this]() { return bOctagon; }, [](bool bOn) { UAEWArenaTools::SetOctagonPreview(bOn); })
 				]
 			]
 			+ SHorizontalBox::Slot().AutoWidth()
 			[
-				MakeTickBox(LOCTEXT("Everything", "Show everything"), LOCTEXT("EverythingTip", "Also show the settings most arenas don't need."),
+				MakeTickBox(LOCTEXT("Everything", "Show everything"), LOCTEXT("EverythingTip", "Show rarely used settings too."),
 					[this]() { return Filter->bEverything; }, [this](bool bOn)
 					{
 						Filter->bEverything = bOn;
@@ -519,7 +519,7 @@ TSharedRef<SWidget> SRingLookPanel::MakeItemPicker()
 	[
 		SNew(SButton)
 		.Text(LOCTEXT("SpotClear", "Same as the rest"))
-		.ToolTipText(LOCTEXT("SpotClearTip", "Takes this corner's or side's own item off again."))
+		.ToolTipText(LOCTEXT("SpotClearTip", "Remove this corner's or side's own item."))
 		.Visibility_Lambda([this]() { return bSpotHasOwnItem ? EVisibility::Visible : EVisibility::Collapsed; })
 		.OnClicked_Lambda([this]()
 		{

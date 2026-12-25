@@ -75,7 +75,7 @@ struct FAcbRowTable
 	UPROPERTY(EditAnywhere, Category = "Table", meta = (DisplayName = "Last Unlock ID"))
 	int32 LastUnlockID = 0;
 
-	UPROPERTY(EditAnywhere, Category = "Table", meta = (DisplayName = "Replace Rows", ToolTip = "The game finds these rows by name, so existing rows get the new cue instead of a new row being added. Can be changed per cue."))
+	UPROPERTY(EditAnywhere, Category = "Table", meta = (DisplayName = "Replace Rows", ToolTip = "Change existing rows instead of adding new ones. Can be set per cue."))
 	bool bReplaceRows = false;
 };
 

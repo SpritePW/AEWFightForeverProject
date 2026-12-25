@@ -175,7 +175,7 @@ void SChunkNamesPanel::Construct(const FArguments& InArgs)
 		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
 		[
 			AEWToolUI::MakeDangerButton(LOCTEXT("StopStandalone", "Stop Packaging"),
-				LOCTEXT("StopStandaloneTip", "Stop after the current step and put the tables back. Cancel Unreal's packaging task too if it's still going."),
+				LOCTEXT("StopStandaloneTip", "Stop after the current step and restore the tables."),
 				[]() { AEWStandalone::Stop(); },
 				TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([]() { return AEWStandalone::IsRunning(); })))
 		]
@@ -301,7 +301,7 @@ void SChunkNamesPanel::Construct(const FArguments& InArgs)
 				[
 					AEWToolUI::MakeRow(LOCTEXT("Essentials", "Essentials"),
 						AEWToolUI::MakeButton(LOCTEXT("EssentialsButton", "Package Default Essentials..."),
-							LOCTEXT("EssentialsButtonTip", "One cook of Essentials_P: every extended data table in the project, changed or not (composite, _Original and _New), the _New tables with only the rows of the Essential Mods (see the settings below), and those mods' assets. Not part of Package Project."),
+							LOCTEXT("EssentialsButtonTip", "Package Essentials_P: every table, plus the Essential Mods."),
 							[this]() { Save(); AEWStandalone::PackageEssentials(); },
 							TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([]() { return !AEWStandalone::IsRunning(); }))))
 				]
@@ -315,7 +315,7 @@ void SChunkNamesPanel::Construct(const FArguments& InArgs)
 							GetMutableDefault<UAEWModdingSettings>()->bPackageStandalone = State == ECheckBoxState::Checked;
 							Save();
 						})
-						.ToolTipText(LOCTEXT("StandaloneModeTip", "Each mod is cooked on its own; its zip gets a DataTables_P with only the tables and enums it changes, for the Table Merger. One cook per mod with rows. Off = one combined build: Essentials_P with every row, and the other mods' paks."))
+						.ToolTipText(LOCTEXT("StandaloneModeTip", "Package each mod with only its own table changes. Off = one combined build."))
 						[
 							SNew(STextBlock).Text(LOCTEXT("StandaloneModeText", "Package each mod on its own"))
 						])

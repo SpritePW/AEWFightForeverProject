@@ -1813,43 +1813,41 @@ namespace
 		{
 			const FString PartKey = Part.Key;
 			RsAddLookVariable(Blueprint, PartKey + TEXT("Texture"), UEdGraphSchema_K2::PC_Object, UTexture2D::StaticClass(), Part.Label,
-				TEXT("Texture to put on this part. A copy of the part's game material is made with this texture swapped in."));
+				TEXT("Replaces the part's texture."));
 			RsAddLookVariable(Blueprint, PartKey + TEXT("TextureParameter"), UEdGraphSchema_K2::PC_Name, nullptr, Part.Label,
-				TEXT("Texture parameter of the game material to replace. Empty = picked for you (the Output Log lists the choices)."));
+				TEXT("Texture parameter to replace. Empty = automatic."));
 			RsAddLookVariable(Blueprint, PartKey + TEXT("Material"), UEdGraphSchema_K2::PC_Object, UMaterialInterface::StaticClass(),
-				Part.Label, TEXT("Full material for this part. Used instead of the texture when set."));
+				Part.Label, TEXT("Replaces the whole material. Used instead of the texture."));
 			RsAddLookVariable(Blueprint, PartKey + TEXT("MaterialSlot"), UEdGraphSchema_K2::PC_Int, nullptr, Part.Label,
-				TEXT("Which material slot of the part's first mesh is changed (0 = first)."));
+				TEXT("Material slot to change. 0 = first."));
 			RsAddLookVariable(Blueprint, PartKey + TEXT("Original"), UEdGraphSchema_K2::PC_Object, UMaterialInterface::StaticClass(),
-				Part.Label, TEXT("The part's game material (filled in by the tool; clear it to read it again)."));
+				Part.Label, TEXT("Game material, set by the tool. Clear to read it again."));
 			RsAddLookVariable(Blueprint, PartKey + TEXT("Result"), UEdGraphSchema_K2::PC_Object, UMaterialInterface::StaticClass(),
-				Part.Label, TEXT("The material the part gets (filled in by the tool; the Essentials mod uses it in game)."));
+				Part.Label, TEXT("Material used in game, set by the tool."));
 		}
 		{
 			const UAEWArenaMakerSettings* ShapeSettings = GetDefault<UAEWArenaMakerSettings>();
 			const FString Group = TEXT("In Game Shape");
-			const FString Tip = TEXT(" Used by the Essentials mod in this arena when RING TYPE is 6 or 8 sides (other arenas use Essentials.ini).");
 			RsAddLookVariable(Blueprint, TEXT("RopeDistance"), UEdGraphSchema_K2::PC_Float, nullptr, Group,
-				TEXT("Distance from the ring centre to the ropes, cm (200-500). A 3-sided ring uses Rope Distance (3 sides) from the Arena Maker settings.") + Tip, FString::SanitizeFloat(ShapeSettings->RingTypeRopeDistance));
+				TEXT("Ring centre to the ropes (200-500 cm). For 6 and 8 sides."), FString::SanitizeFloat(ShapeSettings->RingTypeRopeDistance));
 			RsAddLookVariable(Blueprint, TEXT("Rotation"), UEdGraphSchema_K2::PC_Float, nullptr, Group,
-				TEXT("Turns the shape, degrees.") + Tip, FString::SanitizeFloat(ShapeSettings->RingTypeRotation));
+				TEXT("Turns the shape (degrees)."), FString::SanitizeFloat(ShapeSettings->RingTypeRotation));
 			RsAddLookVariable(Blueprint, TEXT("PostInset"), UEdGraphSchema_K2::PC_Float, nullptr, Group,
-				TEXT("Pulls the corner posts in, cm.") + Tip, TEXT("51.0"));
+				TEXT("Moves the corner posts in (cm)."), TEXT("51.0"));
 			RsAddLookVariable(Blueprint, TEXT("PadOutset"), UEdGraphSchema_K2::PC_Float, nullptr, Group,
-				TEXT("Pushes the turnbuckle pads out, cm.") + Tip, TEXT("16.0"));
+				TEXT("Moves the turnbuckle pads out (cm)."), TEXT("16.0"));
 			RsAddLookVariable(Blueprint, TEXT("RopeOutset"), UEdGraphSchema_K2::PC_Float, nullptr, Group,
-				TEXT("Pushes the ropes out, cm.") + Tip, TEXT("16.0"));
+				TEXT("Moves the ropes out (cm)."), TEXT("16.0"));
 			RsAddLookVariable(Blueprint, TEXT("StepAngle1"), UEdGraphSchema_K2::PC_Float, nullptr, Group,
-				TEXT("First steel step goes to the corner nearest this angle. A 3-sided ring has one at every corner.") + Tip, TEXT("135.0"));
+				TEXT("The first steps go to the corner nearest this angle."), TEXT("135.0"));
 			RsAddLookVariable(Blueprint, TEXT("StepAngle2"), UEdGraphSchema_K2::PC_Float, nullptr, Group,
-				TEXT("Second steel step angle.") + Tip, TEXT("315.0"));
+				TEXT("The second steps go to the corner nearest this angle."), TEXT("315.0"));
 			RsAddLookVariable(Blueprint, TEXT("MatUvTurn"), UEdGraphSchema_K2::PC_Int, nullptr, Group,
-				TEXT("Turns the shaped mat's texture: 0, 90, 180 or 270.") + Tip, TEXT("0"));
+				TEXT("Turns the mat's texture: 0, 90, 180 or 270."), TEXT("0"));
 			RsAddLookVariable(Blueprint, TEXT("RingSides"), UEdGraphSchema_K2::PC_Int, nullptr, TEXT("Preset"),
-				TEXT("Which of the arena's rings (3, 4, 6 or 8 sides) this look belongs to; its preset is saved as RSP_<Level>_<RingSides>. ")
-				TEXT("Set by the Ring Editor."), TEXT("0"));
+				TEXT("Ring this look belongs to. Set by the Ring Editor."), TEXT("0"));
 			RsAddLookVariable(Blueprint, TEXT("ArenaLevelName"), UEdGraphSchema_K2::PC_String, nullptr, TEXT("Preset"),
-				TEXT("The game level this preset is for (e.g. 01_AEW_Dynamite). Empty = this map's name, without _Template for the arena templates."));
+				TEXT("Level this preset is for, e.g. 01_AEW_Dynamite. Empty = this map."));
 		}
 		struct FRsPartClassVariable
 		{
@@ -1859,19 +1857,19 @@ namespace
 		};
 		static const FRsPartClassVariable PartClasses[] = {
 			{ TEXT("ApronClass"), TEXT("/Game/GameData/Resources/Models/EmvData/Arean/Common/Apron/0000_Base/BP_Apron.BP_Apron_C"),
-				TEXT("Apron used on every side (like Create an Arena's apron). Empty = keep the ring's own.") },
+				TEXT("Apron on every side. Empty = keep.") },
 			{ TEXT("RingMatClass"), TEXT("/Game/GameData/Resources/Models/EmvData/Arean/Common/RingMat/0000_Base/BP_RingMat.BP_RingMat_C"),
-				TEXT("Ring mat. Empty = keep the ring's own.") },
+				TEXT("Ring mat. Empty = keep.") },
 			{ TEXT("TurnbuckleRow1Class"), TEXT("/Game/GameData/Resources/Models/EmvData/Arean/Common/TB_Cover/0000_Base/BP_TB_Cover.BP_TB_Cover_C"),
-				TEXT("Turnbuckle pads Turnbuckle_Cover_1_* (the Output Log lists their height). Empty = keep.") },
+				TEXT("Top turnbuckle pads. Empty = keep.") },
 			{ TEXT("TurnbuckleRow2Class"), TEXT("/Game/GameData/Resources/Models/EmvData/Arean/Common/TB_Cover/0000_Base/BP_TB_Cover.BP_TB_Cover_C"),
-				TEXT("Turnbuckle pads Turnbuckle_Cover_2_*. Empty = keep.") },
+				TEXT("Middle turnbuckle pads. Empty = keep.") },
 			{ TEXT("TurnbuckleRow3Class"), TEXT("/Game/GameData/Resources/Models/EmvData/Arean/Common/TB_Cover/0000_Base/BP_TB_Cover.BP_TB_Cover_C"),
-				TEXT("Turnbuckle pads Turnbuckle_Cover_3_*. Empty = keep.") },
+				TEXT("Bottom turnbuckle pads. Empty = keep.") },
 			{ TEXT("CornerPostClass"), TEXT("/Game/GameData/Resources/Models/EmvData/Arean/Common/CornerPost/0000_Base/BP_Cornerpost.BP_Cornerpost_C"),
 				TEXT("Corner posts. Empty = keep.") },
 			{ TEXT("CornerJointClass"), TEXT("/Game/GameData/Resources/Models/EmvData/Arean/Common/CornerJoint/0000_Base/BP_CornerJoint.BP_CornerJoint_C"),
-				TEXT("Turnbuckle hardware (corner joint). Empty = keep.") },
+				TEXT("Corner joints. Empty = keep.") },
 		};
 		for (const FRsPartClassVariable& Entry : PartClasses)
 		{
@@ -1886,20 +1884,19 @@ namespace
 		{
 			RsAddLookVariable(Blueprint, FString::Printf(TEXT("ApronSide%dClass"), Number), UEdGraphSchema_K2::PC_Class,
 				ApronBase ? ApronBase : AActor::StaticClass(), TEXT("Apron Sides"),
-				TEXT("Apron for this side only (beats Apron Class). Side 1 faces the ring's X axis, the rest go clockwise seen from above."));
+				TEXT("Apron for this side only. Side 1 faces the ring's X axis, then clockwise."));
 			const FString CornerGroup = FString::Printf(TEXT("Corner %d"), Number);
-			const FString CornerTip = TEXT(" Corner 1 is the first corner clockwise from the ring's X axis, seen from above; ")
-				TEXT("The Output Log lists every corner's angle. Beats the all-corners setting.");
+			const FString CornerTip = TEXT(" Corner 1 is the first clockwise from the ring's X axis.");
 			RsAddLookVariable(Blueprint, FString::Printf(TEXT("Corner%dPostClass"), Number), UEdGraphSchema_K2::PC_Class,
-				PostBase ? PostBase : AActor::StaticClass(), CornerGroup, TEXT("Corner post for this corner.") + FString(CornerTip));
+				PostBase ? PostBase : AActor::StaticClass(), CornerGroup, TEXT("Post for this corner only.") + FString(CornerTip));
 			for (int32 Row = 1; Row <= 3; ++Row)
 			{
 				RsAddLookVariable(Blueprint, FString::Printf(TEXT("Corner%dRow%dClass"), Number, Row), UEdGraphSchema_K2::PC_Class,
 					PadBase ? PadBase : AActor::StaticClass(), CornerGroup,
-					FString::Printf(TEXT("Turnbuckle pad, row %d, for this corner."), Row) + CornerTip);
+					FString::Printf(TEXT("Pad in row %d for this corner only."), Row) + CornerTip);
 				RsAddLookVariable(Blueprint, FString::Printf(TEXT("Corner%dRow%dEditMaterial"), Number, Row), UEdGraphSchema_K2::PC_Object,
 					UMaterialInterface::StaticClass(), CornerGroup,
-					FString::Printf(TEXT("Turnbuckle pad material, row %d, for this corner. Set by the Ring Editor's items."), Row) + CornerTip);
+					FString::Printf(TEXT("Pad material in row %d for this corner only."), Row) + CornerTip);
 			}
 		}
 		for (int32 Side = 1; Side <= 8; ++Side)
@@ -1907,34 +1904,32 @@ namespace
 			const FString Group = TEXT("Apron Sides");
 			RsAddLookVariable(Blueprint, FString::Printf(TEXT("ApronSide%dTexture"), Side), UEdGraphSchema_K2::PC_Object,
 				UTexture2D::StaticClass(), Group,
-				TEXT("Texture for this apron side only (uses Apron Texture Parameter). Side 1 faces the ring's X axis, the rest follow ")
-				TEXT("clockwise seen from above; the Output Log lists which apron is which side. Empty = the common apron look."));
+				TEXT("Texture for this side only. Side 1 faces the ring's X axis, then clockwise."));
 			RsAddLookVariable(Blueprint, FString::Printf(TEXT("ApronSide%dMaterial"), Side), UEdGraphSchema_K2::PC_Object,
-				UMaterialInterface::StaticClass(), Group, TEXT("Full material for this apron side only. Used instead of its texture when set."));
+				UMaterialInterface::StaticClass(), Group, TEXT("Material for this side only. Used instead of the texture."));
 			RsAddLookVariable(Blueprint, FString::Printf(TEXT("ApronSide%dResult"), Side), UEdGraphSchema_K2::PC_Object,
 				UMaterialInterface::StaticClass(), Group,
-				TEXT("The material this apron side gets (filled in by the tool; the Essentials mod uses it in game)."));
+				TEXT("Material used in game, set by the tool."));
 		}
 		UScriptStruct* ColorStruct = TBaseStructure<FLinearColor>::Get();
 		const FString NoColor = TEXT("(R=0.000000,G=0.000000,B=0.000000,A=0.000000)");
-		const FString ColorTip = TEXT(" Alpha 0 = not set (the arena's own colour stays).");
+		const FString ColorTip = TEXT(" Alpha 0 = keep.");
 		auto AddEditSet = [&](const FString& Prefix, const FString& Group, const FString& What)
 		{
 			RsAddLookVariable(Blueprint, Prefix + TEXT("EditMaterial"), UEdGraphSchema_K2::PC_Object, UMaterialInterface::StaticClass(), Group,
-				What + TEXT(": material as Create an Arena sets it (its choices are in GameData/Resources/Models/Create/Env and the DLC ")
-					   TEXT("Create/Env folders). Empty = keep."));
+				What + TEXT(": Create an Arena material. Empty = keep."));
 			RsAddLookVariable(Blueprint, Prefix + TEXT("BlendColor"), UEdGraphSchema_K2::PC_Struct, ColorStruct, Group,
-				What + TEXT(": Create an Arena colour (Blend_Color)." ) + ColorTip, NoColor);
+				What + TEXT(": colour." ) + ColorTip, NoColor);
 			RsAddLookVariable(Blueprint, Prefix + TEXT("BlendTexture"), UEdGraphSchema_K2::PC_Object, UTexture2D::StaticClass(), Group,
-				What + TEXT(": Create an Arena logo / pattern texture (Blend_Texture). Empty = keep."));
+				What + TEXT(": logo or pattern texture. Empty = keep."));
 		};
 		const FString ArenaGroup = TEXT("Create an Arena");
 		RsAddLookVariable(Blueprint, TEXT("MatEditMaterial"), UEdGraphSchema_K2::PC_Object, UMaterialInterface::StaticClass(), ArenaGroup,
-			TEXT("Ring mat material as Create an Arena sets it (choices in GameData/Resources/Models/Create/Env/01_RingMat). Empty = keep."));
+			TEXT("Mat: Create an Arena material. Empty = keep."));
 		RsAddLookVariable(Blueprint, TEXT("MatBlendColor"), UEdGraphSchema_K2::PC_Struct, ColorStruct, ArenaGroup,
-			TEXT("Ring mat colour (Blend_Color)." ) + ColorTip, NoColor);
+			TEXT("Mat colour." ) + ColorTip, NoColor);
 		RsAddLookVariable(Blueprint, TEXT("MatLogoTexture"), UEdGraphSchema_K2::PC_Object, UTexture2D::StaticClass(), ArenaGroup,
-			TEXT("Ring mat logo (Blend_Texture). Empty = keep."));
+			TEXT("Mat logo. Empty = keep."));
 		AddEditSet(TEXT("Apron"), ArenaGroup, TEXT("Every apron"));
 		for (int32 Row = 1; Row <= 3; ++Row)
 		{
@@ -1943,22 +1938,21 @@ namespace
 		for (int32 Rope = 1; Rope <= 3; ++Rope)
 		{
 			RsAddLookVariable(Blueprint, FString::Printf(TEXT("Rope%dColor"), Rope), UEdGraphSchema_K2::PC_Struct, ColorStruct, ArenaGroup,
-				FString::Printf(TEXT("Colour of rope %d (BP_Rope, BP_Rope1, BP_Rope2 in each rope set) on every side."), Rope) + ColorTip,
+				FString::Printf(TEXT("Colour of rope %d."), Rope) + ColorTip,
 				NoColor);
 		}
 		RsAddLookVariable(Blueprint, TEXT("PostColor"), UEdGraphSchema_K2::PC_Struct, ColorStruct, ArenaGroup,
-			TEXT("Colour of every corner post.") + ColorTip, NoColor);
+			TEXT("Corner post colour.") + ColorTip, NoColor);
 		RsAddLookVariable(Blueprint, TEXT("CornerJointColor"), UEdGraphSchema_K2::PC_Struct, ColorStruct, ArenaGroup,
-			TEXT("Colour of the turnbuckle hardware (corner joint).") + ColorTip, NoColor);
+			TEXT("Corner joint colour.") + ColorTip, NoColor);
 		for (int32 Number = 1; Number <= 8; ++Number)
 		{
 			AddEditSet(FString::Printf(TEXT("ApronSide%d"), Number), TEXT("Apron Sides"), FString::Printf(TEXT("Apron side %d only"), Number));
 			RsAddLookVariable(Blueprint, FString::Printf(TEXT("Corner%dPostColor"), Number), UEdGraphSchema_K2::PC_Struct, ColorStruct,
-				FString::Printf(TEXT("Corner %d"), Number), TEXT("Colour of this corner's post (beats Post Color).") + ColorTip, NoColor);
+				FString::Printf(TEXT("Corner %d"), Number), TEXT("Post colour for this corner only.") + ColorTip, NoColor);
 		}
 		{
 			const FString OctagonGroup = TEXT("MMA Octagon");
-			const FString OctagonTip = TEXT(" For the cage around this ring in MMA RULES matches (MMA RING: CAGE).");
 			struct FOctagonPart { const TCHAR* Name; const TCHAR* What; };
 			const FOctagonPart Parts[] = {
 				{ TEXT("Steel"), TEXT("Steel frame and top rail") },
@@ -1970,16 +1964,16 @@ namespace
 			{
 				RsAddLookVariable(Blueprint, FString::Printf(TEXT("Octagon%sMaterial"), Part.Name), UEdGraphSchema_K2::PC_Object,
 					UMaterialInterface::StaticClass(), OctagonGroup,
-					FString(Part.What) + TEXT(": your own material. Empty = the cage's own material.") + OctagonTip);
+					FString(Part.What) + TEXT(": material. Empty = keep."));
 				RsAddLookVariable(Blueprint, FString::Printf(TEXT("Octagon%sColor"), Part.Name), UEdGraphSchema_K2::PC_Struct, ColorStruct,
-					OctagonGroup, FString(Part.What) + TEXT(": colour (Blend_Color). Alpha 0 = not set (the original colours).") + OctagonTip,
+					OctagonGroup, FString(Part.What) + TEXT(": colour. Alpha 0 = keep."),
 					NoColor);
 				RsAddLookVariable(Blueprint, FString::Printf(TEXT("Octagon%sTexture"), Part.Name), UEdGraphSchema_K2::PC_Object,
 					UTexture2D::StaticClass(), OctagonGroup,
-					FString(Part.What) + TEXT(": texture (Base_Color), e.g. a logo on the padding. Empty = keep.") + OctagonTip);
+					FString(Part.What) + TEXT(": texture. Empty = keep."));
 			}
 			RsAddLookVariable(Blueprint, TEXT("OctagonFadeAmount"), UEdGraphSchema_K2::PC_Float, nullptr, OctagonGroup,
-				TEXT("How much of the padding, steel and posts stays on the sides facing the camera: 0 = gone, 1 = solid. -1 = the mod's setting. The net stays about twice as visible.") + OctagonTip,
+				TEXT("Near side of the cage: 0 = hidden, 1 = solid, -1 = default."),
 				TEXT("-1.0"));
 		}
 		if (Blueprint->NewVariables.Num() != VariablesBefore || !Blueprint->GeneratedClass)

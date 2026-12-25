@@ -32,16 +32,16 @@ public:
 	UPROPERTY(EditAnywhere, config, Category = "Packaging", meta = (DisplayName = "First Chunk ID", ClampMin = "1", ToolTip = "New labels take the first free chunk ID from here."))
 	int32 ChunkId = 14;
 
-	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (DisplayName = "Data Tables Label", ToolTip = "Label for every packaged DataTable (composites, _Original and _New) and the arena enum."))
+	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (DisplayName = "Data Tables Label", ToolTip = "Label for every packaged table and the arena enum."))
 	FString DataTablesLabel;
 
 	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (DisplayName = "Essentials Chunk ID", ClampMin = "1", ToolTip = "Chunk of Essentials_P: every table and the Essential Mods."))
 	int32 EssentialsChunkId = 11;
 
-	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (DisplayName = "Essentials Name", ToolTip = "File name of the pak with the tables and the essential mods. _P is added."))
+	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (DisplayName = "Essentials Name", ToolTip = "File name of the Essentials pak. _P is added."))
 	FString EssentialsName = TEXT("Essentials");
 
-	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (AllowedClasses = "PrimaryAssetLabel", DisplayName = "Essential Mods", ToolTip = "Labels of the mods that go into Essentials_P instead of a pak of their own. Their labels get the Essentials chunk."))
+	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (AllowedClasses = "PrimaryAssetLabel", DisplayName = "Essential Mods", ToolTip = "Mods packaged in Essentials_P instead of their own pak."))
 	TArray<FSoftObjectPath> EssentialLabels;
 
 	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (ContentDir, DisplayName = "Table Folders", ToolTip = "Folders whose DataTables are labelled automatically."))
@@ -56,7 +56,7 @@ public:
 	UPROPERTY(EditAnywhere, config, Category = "Packaged Mods", meta = (DisplayName = "Output Folder", ToolTip = "Where archives go. Empty = Mods in the package folder."))
 	FDirectoryPath PackagedModsFolder;
 
-	UPROPERTY(EditAnywhere, config, Category = "Packaged Mods", meta = (DisplayName = "Package Each Mod On Its Own", ToolTip = "Package Project cooks each mod separately; its zip gets a DataTables_P with only the tables and enums it changes, for the Table Merger. Off = one combined build: Essentials_P with every mod's rows, and the other mods' paks."))
+	UPROPERTY(EditAnywhere, config, Category = "Packaged Mods", meta = (DisplayName = "Package Each Mod On Its Own", ToolTip = "Package each mod with only its own table changes. Off = one combined build."))
 	bool bPackageStandalone = true;
 
 	UPROPERTY(EditAnywhere, config, Category = "Packaged Mods", meta = (DisplayName = "Rename Automatically", ToolTip = "Rename chunks to their file names after packaging."))

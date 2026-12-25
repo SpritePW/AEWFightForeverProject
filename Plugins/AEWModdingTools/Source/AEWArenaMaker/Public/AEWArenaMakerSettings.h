@@ -103,22 +103,22 @@ public:
 	UPROPERTY(EditAnywhere, config, Category = "Audience", meta = (AllowedClasses = "World", DisplayName = "Crowd Source", ToolTip = "Level whose crowd is copied when the arena has none."))
 	FSoftObjectPath AudienceTemplateLevel = FSoftObjectPath(TEXT("/Game/GameData/Levels/ArenaBase/Audience/ArenaAudience_01.ArenaAudience_01"));
 
-	UPROPERTY(EditAnywhere, config, Category = "Ring Type", meta = (DisplayName = "Rope Distance", ClampMin = "200", ClampMax = "500", Units = "cm", ToolTip = "Distance from the ring centre to each rope side of a 6 or 8-sided ring. 312 = the square ring's rope distance."))
+	UPROPERTY(EditAnywhere, config, Category = "Ring Type", meta = (DisplayName = "Rope Distance", ClampMin = "200", ClampMax = "500", Units = "cm", ToolTip = "Ring centre to the ropes with 6 or 8 sides. 312 = same as the square ring."))
 	float RingTypeRopeDistance = 312.f;
 
-	UPROPERTY(EditAnywhere, config, Category = "Ring Type", meta = (DisplayName = "Rope Distance (3 sides)", ClampMin = "200", ClampMax = "340", Units = "cm", ToolTip = "Distance from the ring centre to each side of a 3-sided ring. 220 fits inside the barricades of the game's arenas. Rebuild the rings to use a new value."))
+	UPROPERTY(EditAnywhere, config, Category = "Ring Type", meta = (DisplayName = "Rope Distance (3 sides)", ClampMin = "200", ClampMax = "340", Units = "cm", ToolTip = "Ring centre to the ropes with 3 sides. Rebuild the rings after changing it."))
 	float RingTypeTriangleRopeDistance = 220.f;
 
-	UPROPERTY(EditAnywhere, config, Category = "Ring Type", meta = (DisplayName = "Rotation", ClampMin = "-180", ClampMax = "180", Units = "Degrees", ToolTip = "Turn the hexagon. 0 = two rope sides face the same way as the square ring's front and back ropes; 30 = a corner faces them."))
+	UPROPERTY(EditAnywhere, config, Category = "Ring Type", meta = (DisplayName = "Rotation", ClampMin = "-180", ClampMax = "180", Units = "Degrees", ToolTip = "Turn the shaped ring. 0 = lined up with the square ring."))
 	float RingTypeRotation = 0.f;
 
-	UPROPERTY(EditAnywhere, config, Category = "Double Ring", meta = (DisplayName = "Bridge Length", ClampMin = "0", ClampMax = "1000", Units = "cm", ToolTip = "Gap between the two rings' aprons, covered by a bridge at apron height. 0 = aprons touch, no bridge."))
+	UPROPERTY(EditAnywhere, config, Category = "Double Ring", meta = (DisplayName = "Bridge Length", ClampMin = "0", ClampMax = "1000", Units = "cm", ToolTip = "Gap between the two rings. 0 = no bridge."))
 	float DoubleRingBridgeLength = 150.f;
 
 	UPROPERTY(EditAnywhere, config, Category = "Double Ring", meta = (DisplayName = "Bridge Width", ClampMin = "50", ClampMax = "800", Units = "cm", ToolTip = "Width of the bridge between the rings."))
 	float DoubleRingBridgeWidth = 200.f;
 
-	UPROPERTY(EditAnywhere, config, Category = "Double Ring", meta = (DisplayName = "Direction", ClampMin = "-180", ClampMax = "180", Units = "Degrees", ToolTip = "Which way from the first ring the second ring goes (0 = along the ring's X axis)."))
+	UPROPERTY(EditAnywhere, config, Category = "Double Ring", meta = (DisplayName = "Direction", ClampMin = "-180", ClampMax = "180", Units = "Degrees", ToolTip = "Side the second ring goes on. 0 = the ring's X axis."))
 	float DoubleRingDirection = 0.f;
 
 	UPROPERTY(config)

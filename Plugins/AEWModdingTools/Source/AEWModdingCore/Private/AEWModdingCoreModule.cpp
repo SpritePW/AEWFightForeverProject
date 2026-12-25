@@ -389,7 +389,7 @@ private:
 			FUIAction(FExecuteAction::CreateStatic(&AEWOwnership::OpenPanel)));
 		AEWMenus::AddEntry(FString(), AEWMenus::ToolsSection(), 5, "AEWFixTableLinks",
 			LOCTEXT("FixLinks", "Fix Broken Table Links"),
-			LOCTEXT("FixLinksTip", "Create dummies for the game assets the data tables link to and put lost links back. Dummies are never packaged. Asks first."),
+			LOCTEXT("FixLinksTip", "Restore lost table links with dummy assets. Asks first."),
 			FUIAction(FExecuteAction::CreateStatic(&AEWDummies::FixTableLinks)));
 		AEWMenus::AddSubMenu(FString(), AEWMenus::PackagingSection(), 0, "Cook", LOCTEXT("CookGroup", "Cook"), FText::GetEmpty());
 		AEWMenus::AddEntry(TEXT("Cook"), AEWMenus::FSection{ TEXT("Tools"), FText::GetEmpty(), 0 }, 0, "AEWCookClearUnlabelledChunks",
