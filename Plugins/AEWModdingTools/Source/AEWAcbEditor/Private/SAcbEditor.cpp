@@ -29,12 +29,22 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSplitter.h"
+#include "Widgets/SNullWidget.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Views/SHeaderRow.h"
 #include "Widgets/Views/STableRow.h"
 
+#include "AEWPackaging.h"
+#include "AEWTableUtils.h"
 #include "AEWToolUI.h"
+#include "AcbTableRows.h"
+#include "AssetThumbnail.h"
+#include "Engine/DataTable.h"
+#include "Engine/PrimaryAssetLabel.h"
+#include "Engine/Texture2D.h"
+#include "FileHelpers.h"
+#include "PropertyCustomizationHelpers.h"
 
 #define LOCTEXT_NAMESPACE "AEWAcbEditor"
 
@@ -49,9 +59,18 @@ namespace AcbEditorColumns
 	static const FName Audio(TEXT("Audio"));
 }
 
+namespace AcbEditorJukebox
+{
+	static const FName Title(TEXT("SongTitle"));
+	static const FName Artist(TEXT("ArtistName"));
+	static const FName Wrestler(TEXT("WrestlerOrTeamName"));
+	static const FName Group(TEXT("TrackingGroup"));
+	static const FName Cover(TEXT("JacketImage"));
+}
+
 namespace AcbEditorText
 {
-	static const TCHAR* DefaultCategory = TEXT("(template / default)");
+	static const TCHAR* DefaultCategory = TEXT("(automatic)");
 	static const TCHAR* AudioFilter = TEXT("Audio (*.hca;*.adx;*.wav)|*.hca;*.adx;*.wav");
 }
 
@@ -104,680 +123,638 @@ void SAcbEditor::Construct(const FArguments& InArgs)
 	auto IsOpen = [this]() { return Session.IsOpen(); };
 	auto HasSelection = [this]() { return Session.IsOpen() && GetFirstSelected().IsValid(); };
 
-	ChildSlot
-	[
+	auto Enabled = [](TFunction<bool()> Fn) { return TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([Fn]() { return Fn(); })); };
+
+	TSharedRef<SWidget> Toolbar = AEWToolUI::MakeToolbar(
+		SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+		[
+			AEWToolUI::MakeButton(LOCTEXT("New", "New..."), LOCTEXT("NewTip", "Make a cue sheet of your own, so it can't clash with other mods."),
+				[this]() { OnNewClicked(); })
+		]
+		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+		[
+			AEWToolUI::MakeButton(LOCTEXT("Open", "Open..."), LOCTEXT("OpenTip", "Open an .acb (with its .awb) or a cue sheet .uasset/.uexp."),
+				[this]() { OnOpenClicked(); })
+		]
+		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+		[
+			AEWToolUI::MakeButton(LOCTEXT("Reload", "Reload"), LOCTEXT("ReloadTip", "Discard changes and reload."),
+				[this]() { OnReloadClicked(); }, Enabled(IsOpen))
+		]
+		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 8, 0)
+		[
+			AEWToolUI::MakePrimaryButton(LOCTEXT("Save", "Save"),
+				LOCTEXT("SaveTip", "Write the .acb/.awb, then import into the cue sheet folder (when Import after save is on in the settings)."),
+				[this]() { OnSaveClicked(GetDefault<UAcbEditorSettings>()->bImportAfterSave); }, Enabled(IsOpen))
+		]
+		+ SHorizontalBox::Slot().FillWidth(1.f)
+		[
+			SNullWidget::NullWidget
+		]
+		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 0, 0)
+		[
+			AEWToolUI::MakeButton(LOCTEXT("Settings", "Settings..."), LOCTEXT("SettingsTip", "Project Settings > Plugins > ACB Editor"),
+				[this]() { OpenSettings(); })
+		],
+		TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateLambda([this]() { return FText::FromString(Session.Describe()); })),
+		SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 12, 0)
+		[
+			SNew(STextBlock)
+			.ToolTipText(LOCTEXT("PendingTip", "DataTable changes made on the next Import."))
+			.Text(this, &SAcbEditor::GetPendingText)
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+		[
+			SNew(STextBlock)
+			.Text(this, &SAcbEditor::GetSizeText)
+			.ColorAndOpacity(this, &SAcbEditor::GetSizeColor)
+		]);
+
+	TSharedRef<SWidget> List =
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
+		[
+			SNew(SSearchBox)
+			.HintText(LOCTEXT("Search", "Filter cues"))
+			.OnTextChanged_Lambda([this](const FText& Text) { FilterText = Text.ToString(); ApplyFilter(); })
+		]
+		+ SVerticalBox::Slot().FillHeight(1.f)
+		[
+			SAssignNew(ListView, SListView<TSharedPtr<FAcbCueRow>>)
+			.ListItemsSource(&VisibleRows)
+			.SelectionMode(ESelectionMode::Multi)
+			.OnGenerateRow(this, &SAcbEditor::OnGenerateRow)
+			.OnSelectionChanged(this, &SAcbEditor::OnSelectionChanged)
+			.HeaderRow
+			(
+				SNew(SHeaderRow)
+				+ SHeaderRow::Column(AcbEditorColumns::Id).DefaultLabel(LOCTEXT("ColId", "Id")).FillWidth(0.07f)
+				+ SHeaderRow::Column(AcbEditorColumns::Name).DefaultLabel(LOCTEXT("ColName", "Cue name")).FillWidth(0.33f)
+				+ SHeaderRow::Column(AcbEditorColumns::Categories).DefaultLabel(LOCTEXT("ColCat", "Category")).FillWidth(0.15f)
+				+ SHeaderRow::Column(AcbEditorColumns::Waves).DefaultLabel(LOCTEXT("ColWaves", "Waves")).FillWidth(0.06f)
+				+ SHeaderRow::Column(AcbEditorColumns::PlayMode).DefaultLabel(LOCTEXT("ColMode", "Play mode")).FillWidth(0.13f)
+				+ SHeaderRow::Column(AcbEditorColumns::Length).DefaultLabel(LOCTEXT("ColLength", "Length")).FillWidth(0.07f)
+				+ SHeaderRow::Column(AcbEditorColumns::Audio).DefaultLabel(LOCTEXT("ColAudio", "Audio")).FillWidth(0.19f)
+			)
+		];
+
+	TSharedRef<SWidget> Side = AEWToolUI::MakeSidePanel(
 		SNew(SVerticalBox)
 
-		+ SVerticalBox::Slot().AutoHeight()
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
 		[
-			SNew(SBorder)
-			.BorderImage(FEditorStyle::GetBrush("ToolPanel.GroupBorder"))
-			.Padding(FMargin(6.f, 4.f))
-			[
+			MakeSection(LOCTEXT("SelectedSection", "Selected cue"),
 				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
 				[
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-					[
-						SNew(SButton).Text(LOCTEXT("Open", "Open..."))
-						.ToolTipText(LOCTEXT("OpenTip", "Open an .acb (with its .awb) or a cue sheet .uasset/.uexp."))
-						.OnClicked_Lambda([this]() { OnOpenClicked(); return FReply::Handled(); })
-					]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-					[
-						SNew(SButton).Text(LOCTEXT("New", "New..."))
-						.ToolTipText(LOCTEXT("NewTip", "Make a cue sheet of your own, so it can't clash with other mods."))
-						.OnClicked_Lambda([this]() { OnNewClicked(); return FReply::Handled(); })
-					]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-					[
-						SNew(SButton).Text(LOCTEXT("Reload", "Reload"))
-						.ToolTipText(LOCTEXT("ReloadTip", "Discard changes and reload."))
-						.IsEnabled_Lambda(IsOpen)
-						.OnClicked_Lambda([this]() { OnReloadClicked(); return FReply::Handled(); })
-					]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 8, 0)
-					[
-						SNew(SButton).Text(LOCTEXT("Save", "Save"))
-						.ToolTipText_Lambda([]()
-						{
-							return GetDefault<UAcbEditorSettings>()->bImportAfterSave
-								? LOCTEXT("SaveImportTip", "Write the .acb/.awb, then import into the cue sheet folder.")
-								: LOCTEXT("SaveOnlyTip", "Write the .acb/.awb only (Import after save is off).");
-						})
-						.ButtonStyle(&FEditorStyle::Get(), "FlatButton.Success")
-						.ForegroundColor(FLinearColor::White)
-						.IsEnabled_Lambda(IsOpen)
-						.OnClicked_Lambda([this]() { OnSaveClicked(GetDefault<UAcbEditorSettings>()->bImportAfterSave); return FReply::Handled(); })
-					]
 					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 					[
-						SNew(STextBlock)
-						.ToolTipText(LOCTEXT("ImportFolderTip", "Where Save imports. Also set by right-clicking a Content Browser folder."))
-						.ColorAndOpacity_Lambda([this]() { return ImportFolder.IsEmpty() ? FSlateColor::UseSubduedForeground() : FSlateColor::UseForeground(); })
+						SNew(STextBlock).AutoWrapText(true)
 						.Text_Lambda([this]()
 						{
-							return ImportFolder.IsEmpty()
-								? LOCTEXT("ImportFolderNone", "into: (ask)")
-								: FText::Format(LOCTEXT("ImportFolderSet", "into: {0}"), FText::FromString(ImportFolder));
+							const TArray<TSharedPtr<FAcbCueRow>> Selection = GetSelection();
+							if (Selection.Num() == 0) return LOCTEXT("NoSelection", "No cue selected");
+							if (Selection.Num() > 1) return FText::Format(LOCTEXT("MultiSelection", "{0} cues selected"), Selection.Num());
+							const FAcbCueRow& Row = *Selection[0];
+							return FText::FromString(FString::Printf(TEXT("%s  (id %u, %d wave(s)%s%s)"), *Row.Name, Row.Id, Row.NumWaveforms,
+								Row.PlayMode.IsEmpty() ? TEXT("") : TEXT(", "), *Row.PlayMode));
 						})
 					]
 					+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
 					[
-						SNew(SButton).Text(LOCTEXT("ChangeImportFolder", "Change..."))
-						.ToolTipText(LOCTEXT("ChangeImportFolderTip", "Pick the import folder."))
-						.IsEnabled_Lambda([this]() { return Session.IsOpen() && !Session.HasTemplate(); })
-						.OnClicked_Lambda([this]()
-						{
-							FString Picked;
-							if (PickCueSheetFolder(Picked))
-							{
-								AddLog(TEXT("Import folder: ") + Picked);
-							}
-							return FReply::Handled();
-						})
+						SNew(SButton).Text(LOCTEXT("Delete", "Delete"))
+						.ToolTipText(LOCTEXT("DeleteTip", "Delete the selected cues."))
+						.ButtonStyle(&FEditorStyle::Get(), "FlatButton.Danger")
+						.ForegroundColor(FLinearColor::White)
+						.IsEnabled_Lambda(HasSelection)
+						.OnClicked_Lambda([this]() { DeleteSelected(); return FReply::Handled(); })
 					]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 0, 0)
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("Rename", "Rename"),
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.f)[ MakeTextField(&RenameTo, LOCTEXT("RenameHint", "New name")) ]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("RenameButton", "Rename"))
+							.IsEnabled_Lambda(HasSelection)
+							.OnClicked_Lambda([this]() { RenameSelected(); return FReply::Handled(); })
+						])
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("Copy", "Copy"),
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.f)[ MakeTextField(&CopyTo, LOCTEXT("CopyHint", "New name")) ]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("CopyButton", "Copy"))
+							.ToolTipText(LOCTEXT("CopyTip", "Duplicate this cue under a new name."))
+							.IsEnabled_Lambda(HasSelection)
+							.OnClicked_Lambda([this]() { CopySelected(); return FReply::Handled(); })
+						])
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("SelectedCategory", "Category"),
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.f)[ (SelectedCategoryCombo = MakeCategoryCombo(&SelectedCategory)).ToSharedRef() ]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("SetCategory", "Set"))
+							.ToolTipText(LOCTEXT("SetCategoryTip", "Set this category on the selected cues."))
+							.IsEnabled_Lambda(HasSelection)
+							.OnClicked_Lambda([this]() { SetCategoryOfSelected(); return FReply::Handled(); })
+						])
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("CueVolume", "Volume"), MakeVolumeSlider(false),
+						LOCTEXT("CueVolumeRowTip", "Whole-cue volume multiplier (1.0 = unchanged). Drag or double-click to type. x removes it."))
+				])
+		]
+
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SBox).Padding(FMargin(0, 0, 0, 6))
+			.Visibility_Lambda([this]() { return IsMusic() ? EVisibility::Visible : EVisibility::Collapsed; })
+			[
+				MakeJukeboxSection()
+			]
+		]
+
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+		[
+			MakeSection(LOCTEXT("VariationsLabel", "Tracks"),
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("Slot", "Track"),
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.f)
+						[
+							SAssignNew(SlotCombo, STextComboBox)
+							.OptionsSource(&SlotOptions)
+							.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type)
+							{
+								SelectedSlot = FMath::Max(0, SlotOptions.IndexOfByKey(V));
+								LoadTiming(false);
+								LoadVolumes();
+							})
+						]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("AddVariation", "Add..."))
+							.ToolTipText(LOCTEXT("AddVariationTip", "Add files as tracks."))
+							.IsEnabled_Lambda(HasSelection)
+							.OnClicked_Lambda([this]() { AddVariations(); return FReply::Handled(); })
+						]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("ReplaceVariation", "Replace..."))
+							.ToolTipText(LOCTEXT("ReplaceVariationTip", "Replace this track's audio (this cue only)."))
+							.IsEnabled_Lambda(HasSelection)
+							.OnClicked_Lambda([this]() { ReplaceVariation(); return FReply::Handled(); })
+						]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("RemoveVariation", "Remove"))
+							.IsEnabled_Lambda(HasSelection)
+							.OnClicked_Lambda([this]() { RemoveVariation(); return FReply::Handled(); })
+						])
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("PlayMode", "Play mode"),
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.f)[ MakePlayModeCombo(&SelectedPlayMode) ]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("ApplyPlayMode", "Set"))
+							.IsEnabled_Lambda(HasSelection)
+							.OnClicked_Lambda([this]() { ApplyPlayMode(); return FReply::Handled(); })
+						])
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("SlotVolume", "Volume"), MakeVolumeSlider(true),
+						LOCTEXT("SlotVolumeRowTip", "This track's volume multiplier in this cue (1.0 = unchanged). x removes it."))
+				])
+		]
+
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+		[
+			MakeSection(LOCTEXT("TimingLabel", "Start and loop"),
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 2)
+				[
+					SNew(SAcbTimeline)
+					.ToolTipText(LOCTEXT("TimelineTip", "Click or drag to play from a point. Drag S, [ and ] to move the start and loop points."))
+					.IsEnabled_Lambda([this]() { return CachedTiming.bValid; })
+					.NumFrames_Lambda([this]() { return CachedTiming.bValid ? CachedTiming.NumSamples : int64(0); })
+					.SampleRate_Lambda([this]() { return CachedTiming.SamplingRate; })
+					.Position_Lambda([this]() { return GetTimelinePosition(); })
+					.Start_Lambda([this]() { return ParseTimingField(TimingStart); })
+					.LoopStart_Lambda([this]() { return ParseTimingField(TimingLoopStart); })
+					.LoopEnd_Lambda([this]() { return ParseTimingField(TimingLoopEnd); })
+					.Loop_Lambda([this]() { return bTimingLoop; })
+					.CanSetStart_Lambda([this]() { return CachedTiming.bCanSetStart; })
+					.Peaks(&Peaks)
+					.OnSeek_Lambda([this](int64 Frame) { SeekPreview(Frame); })
+					.OnMarkerMoved_Lambda([this](EAcbTimelineMarker Marker, int64 Frame) { SetTimingMarker(Marker, Frame); })
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 2)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
 					[
-						SNew(SButton).Text(LOCTEXT("Settings", "Settings..."))
-						.ToolTipText(LOCTEXT("SettingsTip", "Project Settings > Plugins > ACB Editor"))
-						.OnClicked_Lambda([this]() { OpenSettings(); return FReply::Handled(); })
+						SNew(SButton).Text(LOCTEXT("PreviewPlay", "Play"))
+						.ToolTipText(LOCTEXT("PreviewPlayTip", "Play the track from the start point, looping like the cue."))
+						.IsEnabled_Lambda(HasSelection)
+						.OnClicked_Lambda([this]() { PreviewCue(false); return FReply::Handled(); })
+					]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+					[
+						SNew(SButton)
+						.Text_Lambda([this]() { return Preview.IsValid() && Preview->IsPaused() ? LOCTEXT("PreviewResume", "Resume") : LOCTEXT("PreviewPause", "Pause"); })
+						.IsEnabled_Lambda([this]() { return Preview.IsValid() && Preview->IsPlaying(); })
+						.OnClicked_Lambda([this]() { Preview->SetPaused(!Preview->IsPaused()); return FReply::Handled(); })
+					]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+					[
+						SNew(SButton).Text(LOCTEXT("PreviewStop", "Stop"))
+						.IsEnabled_Lambda([this]() { return Preview.IsValid() && Preview->IsPlaying(); })
+						.OnClicked_Lambda([this]() { StopPreview(); return FReply::Handled(); })
+					]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
+					[
+						SNew(SButton).Text(LOCTEXT("PreviewLoop", "Play loop end"))
+						.ToolTipText(LOCTEXT("PreviewLoopTip", "Play from 4 s before the loop end to hear the loop."))
+						.IsEnabled_Lambda([this, HasSelection]() { return HasSelection() && bTimingLoop; })
+						.OnClicked_Lambda([this]() { PreviewCue(true); return FReply::Handled(); })
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+					[
+						SNew(STextBlock).Text(this, &SAcbEditor::GetPreviewText)
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
+				[
+					MakeRow(LOCTEXT("SetHere", "Set at playhead"),
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("SetStartHere", "Start"))
+							.IsEnabled_Lambda([this]() { return GetTimelinePosition() >= 0 && CachedTiming.bCanSetStart; })
+							.OnClicked_Lambda([this]() { SetTimingMarker(EAcbTimelineMarker::Start, GetTimelinePosition()); return FReply::Handled(); })
+						]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("SetLoopStartHere", "Loop start"))
+							.IsEnabled_Lambda([this]() { return GetTimelinePosition() >= 0; })
+							.OnClicked_Lambda([this]() { SetTimingMarker(EAcbTimelineMarker::LoopStart, GetTimelinePosition()); return FReply::Handled(); })
+						]
+						+ SHorizontalBox::Slot().AutoWidth()
+						[
+							SNew(SButton).Text(LOCTEXT("SetLoopEndHere", "Loop end"))
+							.IsEnabled_Lambda([this]() { return GetTimelinePosition() >= 0; })
+							.OnClicked_Lambda([this]() { SetTimingMarker(EAcbTimelineMarker::LoopEnd, GetTimelinePosition()); return FReply::Handled(); })
+						],
+						LOCTEXT("SetHereTip", "Move the start or a loop point to the playhead."))
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("StartAt", "Start at"), MakeTextField(&TimingStart, LOCTEXT("StartAtHint", "0")),
+						LOCTEXT("StartAtTip", "Where playback starts (ms precision)."))
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("LoopRow", "Loop"),
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 6, 0)
+						[
+							SNew(SCheckBox)
+							.IsChecked_Lambda([this]() { return bTimingLoop ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+							.OnCheckStateChanged_Lambda([this](ECheckBoxState S) { bTimingLoop = S == ECheckBoxState::Checked; })
+						]
+						+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 4, 0)[ MakeTextField(&TimingLoopStart, LOCTEXT("LoopStartHint", "Loop start")) ]
+						+ SHorizontalBox::Slot().FillWidth(1.f)[ MakeTextField(&TimingLoopEnd, LOCTEXT("LoopEndHint", "Loop end")) ],
+						LOCTEXT("LoopRowTip", "Off plays to the end. On loops from end back to start."))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(SCheckBox)
+						.ToolTipText(LOCTEXT("SamplesTip", "Enter samples instead of seconds."))
+						.IsChecked_Lambda([this]() { return bTimingSamples ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+						.OnCheckStateChanged_Lambda([this](ECheckBoxState S) { SetTimingUnits(S == ECheckBoxState::Checked); })
+						[
+							SNew(STextBlock).Text(LOCTEXT("Samples", "Samples"))
+						]
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.f)
+					+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+					[
+						SNew(SButton).Text(LOCTEXT("ResetTiming", "Reload"))
+						.ToolTipText(LOCTEXT("ResetTimingTip", "Show current values."))
+						.IsEnabled_Lambda(HasSelection)
+						.OnClicked_Lambda([this]() { LoadTiming(true); return FReply::Handled(); })
+					]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+					[
+						SNew(SButton).Text(LOCTEXT("ApplyTiming", "Apply"))
+						.IsEnabled_Lambda([this]() { return CachedTiming.bValid; })
+						.OnClicked_Lambda([this]() { ApplyTiming(); return FReply::Handled(); })
 					]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
 				[
+					SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Text_Lambda([this]()
+					{
+						const FAcbSlotTiming& T = CachedTiming;
+						if (!T.bValid) return FText::GetEmpty();
+						FString Line = FString::Printf(TEXT("Audio %.3fs = %lld samples at %d Hz."), T.SamplingRate ? double(T.NumSamples) / T.SamplingRate : 0.0,
+							T.NumSamples, T.SamplingRate);
+						if (!T.bCanSetStart) Line += TEXT(" No track, so no start point.");
+						if (T.SharedBy > 1) Line += FString::Printf(TEXT(" Shared by %d cues; a new loop gives this cue its own copy."), T.SharedBy);
+						if (T.bWaveformLoops && !T.bLoop) Line += TEXT(" Loop points off for this cue.");
+						return FText::FromString(Line);
+					})
+				])
+		]
+
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+		[
+			MakeSection(LOCTEXT("AddTrackSection", "Add audio"),
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("AudioFile", "Audio"),
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+						[
+							SNew(STextBlock)
+							.Text_Lambda([this]()
+							{
+								return NewAudioFile.IsEmpty() ? LOCTEXT("NoFile", "(none)") : FText::FromString(FPaths::GetCleanFilename(NewAudioFile));
+							})
+						]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("Browse", "Browse..."))
+							.ToolTipText(LOCTEXT("BrowseTip", "Pick an .hca, .adx or .wav file."))
+							.OnClicked_Lambda([this]()
+							{
+								TArray<FString> Files;
+								if (PickFiles(TEXT("Audio file"), AcbEditorText::AudioFilter, false, GetDefault<UAcbEditorSettings>()->LastAudioFolder, Files) && Files.Num() > 0)
+								{
+									NewAudioFile = Files[0];
+									UpdateGameCues();
+									RememberFolder(Files[0]);
+								}
+								return FReply::Handled();
+							})
+						])
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("Preset", "Preset"),
+						SAssignNew(PresetCombo, STextComboBox)
+						.OptionsSource(&PresetOptions)
+						.InitiallySelectedItem(PresetOptions[0])
+						.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type)
+						{
+							if (!bRefreshingPresets)
+							{
+								ApplyPreset(PresetOptions.IndexOfByKey(V));
+							}
+						}),
+						LOCTEXT("PresetTip", "Fills the rows below. Every cue plays the same audio."))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)
+				[
+					SNew(SBorder)
+					.BorderImage(FEditorStyle::GetBrush("ToolPanel.DarkGroupBorder"))
+					.Padding(4.f)
+					[
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 2)
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().FillWidth(0.6f)
+							[
+								SNew(STextBlock).Text(LOCTEXT("ColCueName", "Cue name")).ColorAndOpacity(FSlateColor::UseSubduedForeground())
+							]
+							+ SHorizontalBox::Slot().FillWidth(0.4f).Padding(4, 0, 0, 0)
+							[
+								SNew(STextBlock).Text(LOCTEXT("ColCueCategory", "Category")).ColorAndOpacity(FSlateColor::UseSubduedForeground())
+							]
+							+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+							[
+								SNew(SBox).WidthOverride(22.f)
+							]
+						]
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							SAssignNew(CueRowsBox, SVerticalBox)
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0)
+						[
+							SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FSlateColor::UseSubduedForeground())
+							.Text(this, &SAcbEditor::GetGameCuesText)
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0)
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().AutoWidth()
+							[
+								SNew(SButton).Text(LOCTEXT("AddCueRow", "+ cue"))
+								.ToolTipText(LOCTEXT("AddCueRowTip", "Add a cue that plays the same audio."))
+								.OnClicked_Lambda([this]()
+								{
+									CueTemplates.Add(MakeShared<FAcbCueTemplate>());
+									RebuildCueRows();
+									UpdateGameCues();
+									return FReply::Handled();
+								})
+							]
+							+ SHorizontalBox::Slot().FillWidth(1.f)
+							+ SHorizontalBox::Slot().AutoWidth()
+							[
+								SNew(SButton).Text(LOCTEXT("ResetCueRows", "Reset"))
+								.ToolTipText(LOCTEXT("ResetCueRowsTip", "Reset the rows to the preset."))
+								.OnClicked_Lambda([this]() { ApplyPreset(CurrentPreset); return FReply::Handled(); })
+							]
+						]
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("Loop", "Loop"),
+						SNew(SCheckBox)
+						.IsChecked_Lambda([this]() { return bLoopNewTrack ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+						.OnCheckStateChanged_Lambda([this](ECheckBoxState S) { bLoopNewTrack = S == ECheckBoxState::Checked; }),
+						LOCTEXT("LoopTip", "Uses the HCA's loop points, else the whole file."))
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("TableRows", "DataTables"),
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+						[
+							SNew(STextBlock)
+							.AutoWrapText(true)
+							.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+							.Text_Lambda([this]()
+							{
+								return TableCandidates.Num() == 0
+									? LOCTEXT("NoTableRows", "No table has rows for this kind of cue.")
+									: LOCTEXT("SomeTableRows", "Rows copied on Save:");
+							})
+						]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("FindTableRows", "Find"))
+							.ToolTipText(LOCTEXT("FindTableRowsTip", "Look again for rows of the same kind of cue."))
+							.IsEnabled_Lambda(IsOpen)
+							.OnClicked_Lambda([this]() { FindTableRows(); return FReply::Handled(); })
+						],
+						LOCTEXT("TableRowsTip", "Rows the game has for this kind of cue. Save copies each into its New Table."))
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SAssignNew(TableRowsBox, SVerticalBox)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.f)
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SButton).Text(LOCTEXT("AddTrack", "Add"))
+						.ButtonStyle(&FEditorStyle::Get(), "FlatButton.Success")
+						.ForegroundColor(FLinearColor::White)
+						.IsEnabled_Lambda(IsOpen)
+						.OnClicked_Lambda([this]() { AddTrack(); return FReply::Handled(); })
+					]
+				])
+		]
+
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+		[
+			MakeSection(LOCTEXT("SharingLabel", "Share audio"),
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("Source", "Source"),
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.f)[ MakeTextField(&AudioSourceName, LOCTEXT("SourceHint", "Cue")) ]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("SourceFromSelection", "Use selected"))
+							.OnClicked_Lambda([this]() { SetAudioSourceFromSelection(); return FReply::Handled(); })
+						])
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeRow(LOCTEXT("NewFromSource", "New cue"),
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(0.55f)[ MakeTextField(&FromSourceName, LOCTEXT("NewFromSourceHint", "Name")) ]
+						+ SHorizontalBox::Slot().FillWidth(0.45f).Padding(4, 0, 0, 0)[ MakeCategoryCombo(&FromSourceCategory) ]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
+						[
+							SNew(SButton).Text(LOCTEXT("AddFromSource", "Add"))
+							.ToolTipText(LOCTEXT("AddFromSourceTip", "Create a cue that plays the source's audio."))
+							.IsEnabled_Lambda(IsOpen)
+							.OnClicked_Lambda([this]() { AddCueFromSource(); return FReply::Handled(); })
+						],
+						LOCTEXT("NewFromSourceTip", "Reuse audio without storing it twice."))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0).HAlign(HAlign_Right)
+				[
+					SNew(SButton).Text(LOCTEXT("PointAtSource", "Apply to selected"))
+					.ToolTipText(LOCTEXT("PointAtSourceTip", "Selected cues play the source's audio, keeping their settings."))
+					.IsEnabled_Lambda(HasSelection)
+					.OnClicked_Lambda([this]() { PointSelectedAtSource(); return FReply::Handled(); })
+				],
+				true)
+		]
+
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+		[
+			MakeSection(LOCTEXT("AwbSection", "AWB"),
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+				[
+					SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Text(LOCTEXT("AwbHelp", "Saves in the opened layout. Merging puts all audio in the .acb."))
+				]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0).VAlign(VAlign_Center)
+				[
+					SNew(SButton).Text(LOCTEXT("Merge", "Merge into ACB"))
+					.IsEnabled_Lambda([this]() { return Session.IsOpen() && Session.Doc().StreamAwb() != nullptr; })
+					.OnClicked_Lambda([this]() { MergeNow(); return FReply::Handled(); })
+				],
+				true)
+		]
+
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+		[
+			MakeSection(LOCTEXT("ImportSection", "Import"),
+				MakeRow(LOCTEXT("ImportFolder", "Folder"),
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 					[
 						SNew(STextBlock)
-						.ColorAndOpacity(FSlateColor::UseSubduedForeground())
-						.Text_Lambda([this]() { return FText::FromString(Session.Describe()); })
+						.AutoWrapText(true)
+						.ColorAndOpacity_Lambda([this]() { return ImportFolder.IsEmpty() ? FSlateColor::UseSubduedForeground() : FSlateColor::UseForeground(); })
+						.Text_Lambda([this]() { return ImportFolder.IsEmpty() ? LOCTEXT("ImportFolderNone", "(asks on Save)") : FText::FromString(ImportFolder); })
 					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 12, 0)
+					+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
 					[
-						SNew(STextBlock)
-						.ToolTipText(LOCTEXT("PendingTip", "DataTable changes made on the next Import."))
-						.Text(this, &SAcbEditor::GetPendingText)
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-					[
-						SNew(STextBlock)
-						.Text(this, &SAcbEditor::GetSizeText)
-						.ColorAndOpacity(this, &SAcbEditor::GetSizeColor)
-					]
-				]
-			]
+						AEWToolUI::MakeButton(LOCTEXT("ChangeImportFolder", "Change..."), LOCTEXT("ChangeImportFolderTip", "Pick the import folder."),
+							[this]()
+							{
+								FString Picked;
+								if (PickCueSheetFolder(Picked))
+								{
+									AddLog(TEXT("Import folder: ") + Picked);
+								}
+							}, Enabled([this]() { return Session.IsOpen() && !Session.HasTemplate(); }))
+					],
+					LOCTEXT("ImportFolderTip", "Where Save imports. Also set by right-clicking a Content Browser folder.")))
 		]
 
-		+ SVerticalBox::Slot().FillHeight(1.f).Padding(6.f, 6.f, 6.f, 6.f)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
 		[
-			SNew(SSplitter)
-			.Orientation(Orient_Vertical)
-
-			+ SSplitter::Slot().Value(0.82f)
-			[
-				SNew(SSplitter)
-				+ SSplitter::Slot().Value(0.58f)
-				[
-					SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
-					[
-						SNew(SSearchBox)
-						.HintText(LOCTEXT("Search", "Filter cues"))
-						.OnTextChanged_Lambda([this](const FText& Text) { FilterText = Text.ToString(); ApplyFilter(); })
-					]
-					+ SVerticalBox::Slot().FillHeight(1.f)
-					[
-						SAssignNew(ListView, SListView<TSharedPtr<FAcbCueRow>>)
-						.ListItemsSource(&VisibleRows)
-						.SelectionMode(ESelectionMode::Multi)
-						.OnGenerateRow(this, &SAcbEditor::OnGenerateRow)
-						.OnSelectionChanged(this, &SAcbEditor::OnSelectionChanged)
-						.HeaderRow
-						(
-							SNew(SHeaderRow)
-							+ SHeaderRow::Column(AcbEditorColumns::Id).DefaultLabel(LOCTEXT("ColId", "Id")).FillWidth(0.07f)
-							+ SHeaderRow::Column(AcbEditorColumns::Name).DefaultLabel(LOCTEXT("ColName", "Cue name")).FillWidth(0.33f)
-							+ SHeaderRow::Column(AcbEditorColumns::Categories).DefaultLabel(LOCTEXT("ColCat", "Category")).FillWidth(0.15f)
-							+ SHeaderRow::Column(AcbEditorColumns::Waves).DefaultLabel(LOCTEXT("ColWaves", "Waves")).FillWidth(0.06f)
-							+ SHeaderRow::Column(AcbEditorColumns::PlayMode).DefaultLabel(LOCTEXT("ColMode", "Play mode")).FillWidth(0.13f)
-							+ SHeaderRow::Column(AcbEditorColumns::Length).DefaultLabel(LOCTEXT("ColLength", "Length")).FillWidth(0.07f)
-							+ SHeaderRow::Column(AcbEditorColumns::Audio).DefaultLabel(LOCTEXT("ColAudio", "Audio")).FillWidth(0.19f)
-						)
-					]
-				]
-				+ SSplitter::Slot().Value(0.42f)
-				[
-					SNew(SScrollBox)
-					+ SScrollBox::Slot().Padding(6.f, 0.f, 2.f, 0.f)
-					[
-						SNew(SVerticalBox)
-
-						+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-						[
-							MakeSection(LOCTEXT("SelectedSection", "Selected cue"),
-								SNew(SVerticalBox)
-								+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
-								[
-									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-									[
-										SNew(STextBlock).AutoWrapText(true)
-										.Text_Lambda([this]()
-										{
-											const TArray<TSharedPtr<FAcbCueRow>> Selection = GetSelection();
-											if (Selection.Num() == 0) return LOCTEXT("NoSelection", "No cue selected");
-											if (Selection.Num() > 1) return FText::Format(LOCTEXT("MultiSelection", "{0} cues selected"), Selection.Num());
-											const FAcbCueRow& Row = *Selection[0];
-											return FText::FromString(FString::Printf(TEXT("%s  (id %u, %d wave(s)%s%s)"), *Row.Name, Row.Id, Row.NumWaveforms,
-												Row.PlayMode.IsEmpty() ? TEXT("") : TEXT(", "), *Row.PlayMode));
-										})
-									]
-									+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-									[
-										SNew(SButton).Text(LOCTEXT("Delete", "Delete"))
-										.ToolTipText(LOCTEXT("DeleteTip", "Delete the selected cues."))
-										.ButtonStyle(&FEditorStyle::Get(), "FlatButton.Danger")
-										.ForegroundColor(FLinearColor::White)
-										.IsEnabled_Lambda(HasSelection)
-										.OnClicked_Lambda([this]() { DeleteSelected(); return FReply::Handled(); })
-									]
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("Rename", "Rename"),
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().FillWidth(1.f)[ MakeTextField(&RenameTo, LOCTEXT("RenameHint", "New name")) ]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("RenameButton", "Rename"))
-											.IsEnabled_Lambda(HasSelection)
-											.OnClicked_Lambda([this]() { RenameSelected(); return FReply::Handled(); })
-										])
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("Copy", "Copy"),
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().FillWidth(1.f)[ MakeTextField(&CopyTo, LOCTEXT("CopyHint", "New name")) ]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("CopyButton", "Copy"))
-											.ToolTipText(LOCTEXT("CopyTip", "Duplicate this cue under a new name."))
-											.IsEnabled_Lambda(HasSelection)
-											.OnClicked_Lambda([this]() { CopySelected(); return FReply::Handled(); })
-										])
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("SelectedCategory", "Category"),
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().FillWidth(1.f)[ (SelectedCategoryCombo = MakeCategoryCombo(&SelectedCategory)).ToSharedRef() ]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("SetCategory", "Set"))
-											.ToolTipText(LOCTEXT("SetCategoryTip", "Set this category on the selected cues."))
-											.IsEnabled_Lambda(HasSelection)
-											.OnClicked_Lambda([this]() { SetCategoryOfSelected(); return FReply::Handled(); })
-										])
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("CueVolume", "Volume"), MakeVolumeSlider(false),
-										LOCTEXT("CueVolumeRowTip", "Whole-cue volume multiplier (1.0 = unchanged). Drag or double-click to type. x removes it."))
-								])
-						]
-
-						+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-						[
-							MakeSection(LOCTEXT("VariationsLabel", "Tracks"),
-								SNew(SVerticalBox)
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("Slot", "Track"),
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().FillWidth(1.f)
-										[
-											SAssignNew(SlotCombo, STextComboBox)
-											.OptionsSource(&SlotOptions)
-											.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type)
-											{
-												SelectedSlot = FMath::Max(0, SlotOptions.IndexOfByKey(V));
-												LoadTiming(false);
-												LoadVolumes();
-											})
-										]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("AddVariation", "Add..."))
-											.ToolTipText(LOCTEXT("AddVariationTip", "Add files as tracks."))
-											.IsEnabled_Lambda(HasSelection)
-											.OnClicked_Lambda([this]() { AddVariations(); return FReply::Handled(); })
-										]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("ReplaceVariation", "Replace..."))
-											.ToolTipText(LOCTEXT("ReplaceVariationTip", "Replace this track's audio (this cue only)."))
-											.IsEnabled_Lambda(HasSelection)
-											.OnClicked_Lambda([this]() { ReplaceVariation(); return FReply::Handled(); })
-										]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("RemoveVariation", "Remove"))
-											.IsEnabled_Lambda(HasSelection)
-											.OnClicked_Lambda([this]() { RemoveVariation(); return FReply::Handled(); })
-										])
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("PlayMode", "Play mode"),
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().FillWidth(1.f)[ MakePlayModeCombo(&SelectedPlayMode) ]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("ApplyPlayMode", "Set"))
-											.IsEnabled_Lambda(HasSelection)
-											.OnClicked_Lambda([this]() { ApplyPlayMode(); return FReply::Handled(); })
-										])
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("SlotVolume", "Volume"), MakeVolumeSlider(true),
-										LOCTEXT("SlotVolumeRowTip", "This track's volume multiplier in this cue (1.0 = unchanged). x removes it."))
-								])
-						]
-
-						+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-						[
-							MakeSection(LOCTEXT("TimingLabel", "Start and loop"),
-								SNew(SVerticalBox)
-								+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 2)
-								[
-									SNew(SAcbTimeline)
-									.ToolTipText(LOCTEXT("TimelineTip", "Click or drag to play from a point. Drag S, [ and ] to move the start and loop points."))
-									.IsEnabled_Lambda([this]() { return CachedTiming.bValid; })
-									.NumFrames_Lambda([this]() { return CachedTiming.bValid ? CachedTiming.NumSamples : int64(0); })
-									.SampleRate_Lambda([this]() { return CachedTiming.SamplingRate; })
-									.Position_Lambda([this]() { return GetTimelinePosition(); })
-									.Start_Lambda([this]() { return ParseTimingField(TimingStart); })
-									.LoopStart_Lambda([this]() { return ParseTimingField(TimingLoopStart); })
-									.LoopEnd_Lambda([this]() { return ParseTimingField(TimingLoopEnd); })
-									.Loop_Lambda([this]() { return bTimingLoop; })
-									.CanSetStart_Lambda([this]() { return CachedTiming.bCanSetStart; })
-									.Peaks(&Peaks)
-									.OnSeek_Lambda([this](int64 Frame) { SeekPreview(Frame); })
-									.OnMarkerMoved_Lambda([this](EAcbTimelineMarker Marker, int64 Frame) { SetTimingMarker(Marker, Frame); })
-								]
-								+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 2)
-								[
-									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-									[
-										SNew(SButton).Text(LOCTEXT("PreviewPlay", "Play"))
-										.ToolTipText(LOCTEXT("PreviewPlayTip", "Play the track from the start point, looping like the cue."))
-										.IsEnabled_Lambda(HasSelection)
-										.OnClicked_Lambda([this]() { PreviewCue(false); return FReply::Handled(); })
-									]
-									+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-									[
-										SNew(SButton)
-										.Text_Lambda([this]() { return Preview.IsValid() && Preview->IsPaused() ? LOCTEXT("PreviewResume", "Resume") : LOCTEXT("PreviewPause", "Pause"); })
-										.IsEnabled_Lambda([this]() { return Preview.IsValid() && Preview->IsPlaying(); })
-										.OnClicked_Lambda([this]() { Preview->SetPaused(!Preview->IsPaused()); return FReply::Handled(); })
-									]
-									+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-									[
-										SNew(SButton).Text(LOCTEXT("PreviewStop", "Stop"))
-										.IsEnabled_Lambda([this]() { return Preview.IsValid() && Preview->IsPlaying(); })
-										.OnClicked_Lambda([this]() { StopPreview(); return FReply::Handled(); })
-									]
-									+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
-									[
-										SNew(SButton).Text(LOCTEXT("PreviewLoop", "Play loop end"))
-										.ToolTipText(LOCTEXT("PreviewLoopTip", "Play from 4 s before the loop end to hear the loop."))
-										.IsEnabled_Lambda([this, HasSelection]() { return HasSelection() && bTimingLoop; })
-										.OnClicked_Lambda([this]() { PreviewCue(true); return FReply::Handled(); })
-									]
-									+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-									[
-										SNew(STextBlock).Text(this, &SAcbEditor::GetPreviewText)
-									]
-								]
-								+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
-								[
-									MakeRow(LOCTEXT("SetHere", "Set at playhead"),
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("SetStartHere", "Start"))
-											.IsEnabled_Lambda([this]() { return GetTimelinePosition() >= 0 && CachedTiming.bCanSetStart; })
-											.OnClicked_Lambda([this]() { SetTimingMarker(EAcbTimelineMarker::Start, GetTimelinePosition()); return FReply::Handled(); })
-										]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("SetLoopStartHere", "Loop start"))
-											.IsEnabled_Lambda([this]() { return GetTimelinePosition() >= 0; })
-											.OnClicked_Lambda([this]() { SetTimingMarker(EAcbTimelineMarker::LoopStart, GetTimelinePosition()); return FReply::Handled(); })
-										]
-										+ SHorizontalBox::Slot().AutoWidth()
-										[
-											SNew(SButton).Text(LOCTEXT("SetLoopEndHere", "Loop end"))
-											.IsEnabled_Lambda([this]() { return GetTimelinePosition() >= 0; })
-											.OnClicked_Lambda([this]() { SetTimingMarker(EAcbTimelineMarker::LoopEnd, GetTimelinePosition()); return FReply::Handled(); })
-										],
-										LOCTEXT("SetHereTip", "Move the start or a loop point to the playhead."))
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("StartAt", "Start at"), MakeTextField(&TimingStart, LOCTEXT("StartAtHint", "0")),
-										LOCTEXT("StartAtTip", "Where playback starts (ms precision)."))
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("LoopRow", "Loop"),
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 6, 0)
-										[
-											SNew(SCheckBox)
-											.IsChecked_Lambda([this]() { return bTimingLoop ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-											.OnCheckStateChanged_Lambda([this](ECheckBoxState S) { bTimingLoop = S == ECheckBoxState::Checked; })
-										]
-										+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 4, 0)[ MakeTextField(&TimingLoopStart, LOCTEXT("LoopStartHint", "Loop start")) ]
-										+ SHorizontalBox::Slot().FillWidth(1.f)[ MakeTextField(&TimingLoopEnd, LOCTEXT("LoopEndHint", "Loop end")) ],
-										LOCTEXT("LoopRowTip", "Off plays to the end. On loops from end back to start."))
-								]
-								+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0)
-								[
-									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-									[
-										SNew(SCheckBox)
-										.ToolTipText(LOCTEXT("SamplesTip", "Enter samples instead of seconds."))
-										.IsChecked_Lambda([this]() { return bTimingSamples ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-										.OnCheckStateChanged_Lambda([this](ECheckBoxState S) { SetTimingUnits(S == ECheckBoxState::Checked); })
-										[
-											SNew(STextBlock).Text(LOCTEXT("Samples", "Samples"))
-										]
-									]
-									+ SHorizontalBox::Slot().FillWidth(1.f)
-									+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-									[
-										SNew(SButton).Text(LOCTEXT("ResetTiming", "Reload"))
-										.ToolTipText(LOCTEXT("ResetTimingTip", "Show current values."))
-										.IsEnabled_Lambda(HasSelection)
-										.OnClicked_Lambda([this]() { LoadTiming(true); return FReply::Handled(); })
-									]
-									+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-									[
-										SNew(SButton).Text(LOCTEXT("ApplyTiming", "Apply"))
-										.IsEnabled_Lambda([this]() { return CachedTiming.bValid; })
-										.OnClicked_Lambda([this]() { ApplyTiming(); return FReply::Handled(); })
-									]
-								]
-								+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
-								[
-									SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FSlateColor::UseSubduedForeground())
-									.Text_Lambda([this]()
-									{
-										const FAcbSlotTiming& T = CachedTiming;
-										if (!T.bValid) return FText::GetEmpty();
-										FString Line = FString::Printf(TEXT("Audio %.3fs = %lld samples at %d Hz."), T.SamplingRate ? double(T.NumSamples) / T.SamplingRate : 0.0,
-											T.NumSamples, T.SamplingRate);
-										if (!T.bCanSetStart) Line += TEXT(" No track, so no start point.");
-										if (T.SharedBy > 1) Line += FString::Printf(TEXT(" Shared by %d cues; a new loop gives this cue its own copy."), T.SharedBy);
-										if (T.bWaveformLoops && !T.bLoop) Line += TEXT(" Loop points off for this cue.");
-										return FText::FromString(Line);
-									})
-								])
-						]
-
-						+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-						[
-							MakeSection(LOCTEXT("AddTrackSection", "Add audio"),
-								SNew(SVerticalBox)
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("AudioFile", "Audio"),
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-										[
-											SNew(STextBlock)
-											.Text_Lambda([this]()
-											{
-												return NewAudioFile.IsEmpty() ? LOCTEXT("NoFile", "(none)") : FText::FromString(FPaths::GetCleanFilename(NewAudioFile));
-											})
-										]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("Browse", "Browse..."))
-											.ToolTipText(LOCTEXT("BrowseTip", "Pick an .hca, .adx or .wav file."))
-											.OnClicked_Lambda([this]()
-											{
-												TArray<FString> Files;
-												if (PickFiles(TEXT("Audio file"), AcbEditorText::AudioFilter, false, GetDefault<UAcbEditorSettings>()->LastAudioFolder, Files) && Files.Num() > 0)
-												{
-													NewAudioFile = Files[0];
-													RememberFolder(Files[0]);
-												}
-												return FReply::Handled();
-											})
-										])
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("Template", "Copy from"),
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().FillWidth(1.f)[ MakeTextField(&TemplateCueName, LOCTEXT("TemplateHint", "Cue")) ]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("UseSelected", "Use selected"))
-											.OnClicked_Lambda([this]()
-											{
-												if (const TSharedPtr<FAcbCueRow> Row = GetFirstSelected()) { TemplateCueName = Row->Name; }
-												return FReply::Handled();
-											})
-										],
-										LOCTEXT("TemplateTip", "Copy sound settings from this cue. Empty = ACB defaults."))
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("Preset", "Preset"),
-										SAssignNew(PresetCombo, STextComboBox)
-										.OptionsSource(&PresetOptions)
-										.InitiallySelectedItem(PresetOptions[0])
-										.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type)
-										{
-											if (!bRefreshingPresets)
-											{
-												ApplyPreset(PresetOptions.IndexOfByKey(V));
-											}
-										}),
-										LOCTEXT("PresetTip", "Fills the rows below. Every cue plays the same audio."))
-								]
-								+ SVerticalBox::Slot().AutoHeight().Padding(0, 2)
-								[
-									SNew(SBorder)
-									.BorderImage(FEditorStyle::GetBrush("ToolPanel.DarkGroupBorder"))
-									.Padding(4.f)
-									[
-										SNew(SVerticalBox)
-										+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 2)
-										[
-											SNew(SHorizontalBox)
-											+ SHorizontalBox::Slot().FillWidth(0.44f)
-											[
-												SNew(STextBlock).Text(LOCTEXT("ColCueName", "Cue name")).ColorAndOpacity(FSlateColor::UseSubduedForeground())
-											]
-											+ SHorizontalBox::Slot().FillWidth(0.28f).Padding(4, 0, 0, 0)
-											[
-												SNew(STextBlock).Text(LOCTEXT("ColCueCategory", "Category")).ColorAndOpacity(FSlateColor::UseSubduedForeground())
-											]
-											+ SHorizontalBox::Slot().FillWidth(0.28f).Padding(4, 0, 0, 0)
-											[
-												SNew(STextBlock).Text(LOCTEXT("ColCueCopyFrom", "Copy from")).ColorAndOpacity(FSlateColor::UseSubduedForeground())
-											]
-											+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-											[
-												SNew(SBox).WidthOverride(22.f)
-											]
-										]
-										+ SVerticalBox::Slot().AutoHeight()
-										[
-											SAssignNew(CueRowsBox, SVerticalBox)
-										]
-										+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0)
-										[
-											SNew(SHorizontalBox)
-											+ SHorizontalBox::Slot().AutoWidth()
-											[
-												SNew(SButton).Text(LOCTEXT("AddCueRow", "+ cue"))
-												.ToolTipText(LOCTEXT("AddCueRowTip", "Add a cue that plays the same audio."))
-												.OnClicked_Lambda([this]()
-												{
-													CueTemplates.Add(MakeShared<FAcbCueTemplate>());
-													RebuildCueRows();
-													return FReply::Handled();
-												})
-											]
-											+ SHorizontalBox::Slot().FillWidth(1.f)
-											+ SHorizontalBox::Slot().AutoWidth()
-											[
-												SNew(SButton).Text(LOCTEXT("ResetCueRows", "Reset"))
-												.ToolTipText(LOCTEXT("ResetCueRowsTip", "Reset the rows to the preset."))
-												.OnClicked_Lambda([this]() { ApplyPreset(CurrentPreset); return FReply::Handled(); })
-											]
-										]
-									]
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("Loop", "Loop"),
-										SNew(SCheckBox)
-										.IsChecked_Lambda([this]() { return bLoopNewTrack ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-										.OnCheckStateChanged_Lambda([this](ECheckBoxState S) { bLoopNewTrack = S == ECheckBoxState::Checked; }),
-										LOCTEXT("LoopTip", "Uses the HCA's loop points, else the whole file."))
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("TableRows", "DataTables"),
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-										[
-											SNew(STextBlock)
-											.AutoWrapText(true)
-											.ColorAndOpacity(FSlateColor::UseSubduedForeground())
-											.Text_Lambda([this]()
-											{
-												return TableCandidates.Num() == 0
-													? LOCTEXT("NoTableRows", "No Cue Table uses the copy-from cues.")
-													: LOCTEXT("SomeTableRows", "Rows copied on Save:");
-											})
-										]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("FindTableRows", "Find"))
-											.ToolTipText(LOCTEXT("FindTableRowsTip", "Look again for rows that use the copy-from cues."))
-											.IsEnabled_Lambda(IsOpen)
-											.OnClicked_Lambda([this]() { FindTableRows(); return FReply::Handled(); })
-										],
-										LOCTEXT("TableRowsTip", "Table rows using the copy-from cues. Save copies each into its New Table."))
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									SAssignNew(TableRowsBox, SVerticalBox)
-								]
-								+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
-								[
-									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot().FillWidth(1.f)
-									+ SHorizontalBox::Slot().AutoWidth()
-									[
-										SNew(SButton).Text(LOCTEXT("AddTrack", "Add"))
-										.ButtonStyle(&FEditorStyle::Get(), "FlatButton.Success")
-										.ForegroundColor(FLinearColor::White)
-										.IsEnabled_Lambda(IsOpen)
-										.OnClicked_Lambda([this]() { AddTrack(); return FReply::Handled(); })
-									]
-								])
-						]
-
-						+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-						[
-							MakeSection(LOCTEXT("SharingLabel", "Share audio"),
-								SNew(SVerticalBox)
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("Source", "Source"),
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().FillWidth(1.f)[ MakeTextField(&AudioSourceName, LOCTEXT("SourceHint", "Cue")) ]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("SourceFromSelection", "Use selected"))
-											.OnClicked_Lambda([this]() { SetAudioSourceFromSelection(); return FReply::Handled(); })
-										])
-								]
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									MakeRow(LOCTEXT("NewFromSource", "New cue"),
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().FillWidth(0.55f)[ MakeTextField(&FromSourceName, LOCTEXT("NewFromSourceHint", "Name")) ]
-										+ SHorizontalBox::Slot().FillWidth(0.45f).Padding(4, 0, 0, 0)[ MakeCategoryCombo(&FromSourceCategory) ]
-										+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-										[
-											SNew(SButton).Text(LOCTEXT("AddFromSource", "Add"))
-											.ToolTipText(LOCTEXT("AddFromSourceTip", "Create a cue that plays the source's audio."))
-											.IsEnabled_Lambda(IsOpen)
-											.OnClicked_Lambda([this]() { AddCueFromSource(); return FReply::Handled(); })
-										],
-										LOCTEXT("NewFromSourceTip", "Reuse audio without storing it twice."))
-								]
-								+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0).HAlign(HAlign_Right)
-								[
-									SNew(SButton).Text(LOCTEXT("PointAtSource", "Apply to selected"))
-									.ToolTipText(LOCTEXT("PointAtSourceTip", "Selected cues play the source's audio, keeping their settings."))
-									.IsEnabled_Lambda(HasSelection)
-									.OnClicked_Lambda([this]() { PointSelectedAtSource(); return FReply::Handled(); })
-								],
-								true)
-						]
-
-						+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-						[
-							MakeSection(LOCTEXT("AwbSection", "AWB"),
-								SNew(SHorizontalBox)
-								+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-								[
-									SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FSlateColor::UseSubduedForeground())
-									.Text(LOCTEXT("AwbHelp", "Saves in the opened layout. Merging puts all audio in the .acb."))
-								]
-								+ SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0).VAlign(VAlign_Center)
-								[
-									SNew(SButton).Text(LOCTEXT("Merge", "Merge into ACB"))
-									.IsEnabled_Lambda([this]() { return Session.IsOpen() && Session.Doc().StreamAwb() != nullptr; })
-									.OnClicked_Lambda([this]() { MergeNow(); return FReply::Handled(); })
-								],
-								true)
-						]
-
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							MakeSection(LOCTEXT("SettingsArea", "Settings"),
-								SNew(SBox).MaxDesiredHeight(500.f)
-								[
-									MakeSettingsView()
-								],
-								true)
-						]
-					]
-				]
-			]
-
-			+ SSplitter::Slot().Value(0.18f)
-			[
-				AEWToolUI::MakeLog(&LogText)
-			]
+			AEWToolUI::MakePackagingSection(&ChunkId, [this]()
+			{
+				return Session.IsOpen() && !ImportFolder.IsEmpty() ? ImportFolder / (TEXT("PAL_") + Session.GetCueSheetName()) : FString();
+			})
 		]
+
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			MakeSection(LOCTEXT("SettingsArea", "Settings"),
+				SNew(SBox).MaxDesiredHeight(500.f)
+				[
+					MakeSettingsView()
+				],
+				true)
+		]);
+
+	ChildSlot
+	[
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[ Toolbar ]
+		+ SVerticalBox::Slot().FillHeight(1.f)[ AEWToolUI::MakeBody(List, Side, &LogText) ]
 	];
 
 	ApplyPreset(0);
@@ -794,6 +771,214 @@ TSharedRef<SWidget> SAcbEditor::MakeRow(const FText& Label, TSharedRef<SWidget> 
 TSharedRef<SWidget> SAcbEditor::MakeSection(const FText& Title, TSharedRef<SWidget> Content, bool bCollapsed)
 {
 	return AEWToolUI::MakeSection(Title, Content, bCollapsed);
+}
+
+bool SAcbEditor::IsMusic() const
+{
+	return Session.IsOpen() && Session.GetBaseSheetName().Equals(TEXT("music"), ESearchCase::IgnoreCase);
+}
+
+TSharedRef<SWidget> SAcbEditor::MakeJukeboxText(FName Field)
+{
+	return SNew(SEditableTextBox)
+		.Text_Lambda([this, Field]() { return FText::FromString(Jukebox.Values.FindRef(Field)); })
+		.HintText_Lambda([this, Field]() { return FText::FromString(Jukebox.Automatic.FindRef(Field)); })
+		.OnTextCommitted_Lambda([this, Field](const FText& Text, ETextCommit::Type How)
+		{
+			if (How != ETextCommit::OnCleared)
+			{
+				SetJukebox(Field, Text.ToString().TrimStartAndEnd());
+			}
+		});
+}
+
+TSharedRef<SWidget> SAcbEditor::MakeJukeboxSection()
+{
+	using namespace AcbEditorJukebox;
+	ThumbnailPool = MakeShared<FAssetThumbnailPool>(4);
+	const TAttribute<bool> CanEdit = TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return CanEditJukebox(); }));
+	return MakeSection(LOCTEXT("JukeboxSection", "Jukebox"),
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
+		[
+			SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FSlateColor::UseSubduedForeground())
+			.Text(this, &SAcbEditor::GetJukeboxText)
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SVerticalBox)
+			.IsEnabled(CanEdit)
+			+ SVerticalBox::Slot().AutoHeight()[ MakeRow(LOCTEXT("JukeTitle", "Song title"), MakeJukeboxText(Title), LOCTEXT("JukeTitleTip", "Also the name of its unlock item.")) ]
+			+ SVerticalBox::Slot().AutoHeight()[ MakeRow(LOCTEXT("JukeArtist", "Artist"), MakeJukeboxText(Artist)) ]
+			+ SVerticalBox::Slot().AutoHeight()[ MakeRow(LOCTEXT("JukeWrestler", "Wrestler/team"), MakeJukeboxText(Wrestler), LOCTEXT("JukeWrestlerTip", "Whose theme it is.")) ]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				MakeRow(LOCTEXT("JukeGroup", "Group"),
+					SAssignNew(JukeboxGroupCombo, STextComboBox)
+					.OptionsSource(&JukeboxGroups)
+					.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type How)
+					{
+						if (V.IsValid() && How != ESelectInfo::Direct)
+						{
+							SetJukebox(Group, *V);
+						}
+					}),
+					LOCTEXT("JukeGroupTip", "The game's kind of song. Main = main roster."))
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				MakeRow(LOCTEXT("JukeCover", "Cover"),
+					SNew(SObjectPropertyEntryBox)
+					.AllowedClass(UTexture2D::StaticClass())
+					.ObjectPath_Lambda([this]()
+					{
+						const FString* Set = Jukebox.Values.Find(Cover);
+						return Set && !Set->IsEmpty() ? *Set : Jukebox.Automatic.FindRef(Cover);
+					})
+					.OnObjectChanged_Lambda([this](const FAssetData& Asset) { if (Asset.IsValid()) { SetJukebox(Cover, Asset.ObjectPath.ToString()); } })
+					.ThumbnailPool(ThumbnailPool)
+					.AllowClear(false),
+					LOCTEXT("JukeCoverTip", "A picture of your own is packed with the cue sheet."))
+			]
+		]);
+}
+
+FText SAcbEditor::GetJukeboxText() const
+{
+	switch (Jukebox.Kind)
+	{
+	case EJukebox::Planned:
+		return LOCTEXT("JukePlanned", "New song, added on Save. Empty = the grey text.");
+	case EJukebox::Listed:
+		return FText::Format(LOCTEXT("JukeListed", "Song {0}. Changes are saved right away."), FText::FromName(Jukebox.Row));
+	case EJukebox::GameRow:
+		return LOCTEXT("JukeGame", "The game's own song.");
+	case EJukebox::NotListed:
+		return LOCTEXT("JukeNotListed", "This cue isn't in the jukebox.");
+	default:
+		return LOCTEXT("JukeNone", "Add a song or select one of its cues.");
+	}
+}
+
+void SAcbEditor::LoadJukebox(const FString& Cue)
+{
+	using namespace AcbEditorJukebox;
+	Jukebox = FJukebox();
+	const FAcbRowTable* Entry = IsMusic() && !Cue.IsEmpty() ? AcbTableRows::MusicTable() : nullptr;
+	const UDataTable* Table = Entry ? AEWTables::Load(Entry->Table) : nullptr;
+	if (!Table)
+	{
+		return;
+	}
+	if (JukeboxGroups.Num() == 0)
+	{
+		for (const FString& Option : AcbTableRows::GetEnumOptions(Table, Group))
+		{
+			JukeboxGroups.Add(MakeShared<FString>(Option));
+		}
+		JukeboxGroupCombo->RefreshOptions();
+	}
+	Jukebox.Cue = Cue;
+	Jukebox.Kind = EJukebox::NotListed;
+	const FName Fields[] = { Title, Artist, Wrestler, Group, Cover };
+	Jukebox.Planned = PendingRows.IndexOfByPredicate([Entry, &Cue](const AcbTableRows::FPlannedRow& Row)
+	{
+		return !Row.bReplace && Row.Table == Entry->Table && Row.CueMap.FindKey(Cue) != nullptr;
+	});
+	if (Jukebox.Planned != INDEX_NONE)
+	{
+		const AcbTableRows::FPlannedRow& Row = PendingRows[Jukebox.Planned];
+		Jukebox.Kind = EJukebox::Planned;
+		for (const FName& Field : Fields)
+		{
+			Jukebox.Values.Add(Field, Row.Values.FindRef(Field));
+			Jukebox.Automatic.Add(Field, AcbTableRows::GetAutomaticField(Row, Field));
+		}
+	}
+	else
+	{
+		const FString* Before = RenamedCues.FindKey(Cue);
+		const FString& InTable = Before ? *Before : Cue;
+		const UDataTable* NewTable = AEWTables::Load(Entry->NewTable);
+		Jukebox.Row = AcbTableRows::FindRowOfCue(NewTable, InTable);
+		Jukebox.Kind = EJukebox::Listed;
+		if (Jukebox.Row.IsNone())
+		{
+			NewTable = Table;
+			Jukebox.Row = AcbTableRows::FindRowOfCue(Table, InTable);
+			Jukebox.Kind = Jukebox.Row.IsNone() ? EJukebox::NotListed : EJukebox::GameRow;
+		}
+		for (const FName& Field : Fields)
+		{
+			Jukebox.Values.Add(Field, AcbTableRows::GetField(NewTable, Jukebox.Row, Field));
+		}
+	}
+	const FString GroupName = Jukebox.Values.FindRef(Group).IsEmpty() ? Jukebox.Automatic.FindRef(Group) : Jukebox.Values.FindRef(Group);
+	const TSharedPtr<FString>* Option = JukeboxGroups.FindByPredicate([&GroupName](const TSharedPtr<FString>& Name) { return *Name == GroupName; });
+	JukeboxGroupCombo->SetSelectedItem(Option ? *Option : TSharedPtr<FString>());
+}
+
+void SAcbEditor::SetJukebox(FName Field, const FString& Value)
+{
+	// The rows can have changed since the cue was selected. By name, as the list may have another cue selected already.
+	LoadJukebox(FString(Jukebox.Cue));
+	if (!CanEditJukebox() || Jukebox.Values.FindRef(Field).Equals(Value, ESearchCase::CaseSensitive))
+	{
+		return;
+	}
+	if (Jukebox.Kind == EJukebox::Planned)
+	{
+		TMap<FName, FString>& Values = PendingRows[Jukebox.Planned].Values;
+		if (Value.IsEmpty())
+		{
+			Values.Remove(Field);
+		}
+		else
+		{
+			Values.Add(Field, Value);
+		}
+	}
+	else
+	{
+		TArray<UPackage*> ToSave;
+		TArray<FString> Lines;
+		if (AcbTableRows::SetField(*AcbTableRows::MusicTable(), Jukebox.Row, Field, Value, ToSave, Lines))
+		{
+			AcbTableRows::RefreshComposites(ToSave);
+			if (Field == AcbEditorJukebox::Cover)
+			{
+				LabelJukeboxPictures(ToSave);
+			}
+			UEditorLoadingAndSavingUtils::SavePackages(ToSave, true);
+		}
+		AddLogLines(Lines);
+	}
+	LoadJukebox(FString(Jukebox.Cue));
+}
+
+void SAcbEditor::LabelJukeboxPictures(TArray<UPackage*>& ToSave)
+{
+	const FAcbRowTable* Entry = IsMusic() && !ImportFolder.IsEmpty() ? AcbTableRows::MusicTable() : nullptr;
+	const FString LabelPackage = ImportFolder / (TEXT("PAL_") + Session.GetCueSheetName());
+	const UPrimaryAssetLabel* Label = Entry ? AEWPackaging::FindLabelAsset(LabelPackage) : nullptr;
+	if (!Label)
+	{
+		return;
+	}
+	TSet<FString> Cues;
+	for (const TSharedPtr<FAcbCueRow>& Row : AllRows)
+	{
+		Cues.Add(Row->Name);
+	}
+	TArray<UObject*> Pictures;
+	AcbTableRows::CollectOwnAssets(*Entry, Cues, AcbEditorJukebox::Cover, Pictures);
+	Pictures.RemoveAll([Label](UObject* Picture) { return Label->ExplicitAssets.Contains(TSoftObjectPtr<UObject>(Picture)); });
+	if (Pictures.Num() > 0)
+	{
+		TArray<FString> Lines;
+		AEWPackaging::UpdateLabel(LabelPackage, Label->Rules.ChunkId, Pictures, Label->bLabelAssetsInMyDirectory, Label->Rules.bApplyRecursively, ToSave, &Lines);
+		AddLogLines(Lines);
+	}
 }
 
 TSharedRef<SWidget> SAcbEditor::MakeSettingsView()
@@ -819,14 +1004,18 @@ TSharedRef<STextComboBox> SAcbEditor::MakeCategoryCombo(FString* Target, TShared
 	TSharedRef<STextComboBox> Combo = SNew(STextComboBox)
 		.OptionsSource(&CategoryOptions)
 		.InitiallySelectedItem(Initial)
-		.ToolTipText(LOCTEXT("CategoryTip", "Category. Empty = the template cue's."))
-		.OnSelectionChanged_Lambda([Target, Owner](TSharedPtr<FString> V, ESelectInfo::Type Info)
+		.ToolTipText(LOCTEXT("CategoryTip", "Category. Empty = the same as similar game cues."))
+		.OnSelectionChanged_Lambda([this, Target, Owner](TSharedPtr<FString> V, ESelectInfo::Type Info)
 		{
 			if (Owner.IsValid() && Info == ESelectInfo::Direct)
 			{
 				return;
 			}
 			*Target = (V.IsValid() && *V != AcbEditorText::DefaultCategory) ? *V : FString();
+			if (Owner.IsValid())
+			{
+				UpdateGameCues();
+			}
 		});
 	CategoryCombos.Add(Combo);
 	return Combo;
@@ -904,6 +1093,7 @@ void SAcbEditor::RefreshPresets()
 	else
 	{
 		CurrentPreset = Same;
+		UpdateGameCues();
 	}
 }
 
@@ -928,26 +1118,18 @@ void SAcbEditor::RebuildCueRows()
 		CueRowsBox->AddSlot().AutoHeight().Padding(0, 1)
 		[
 			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(0.44f)
+			+ SHorizontalBox::Slot().FillWidth(0.6f)
 			[
 				SNew(SEditableTextBox)
 				.HintText(LOCTEXT("PatternHint", "cue name (empty = file name)"))
-				.ToolTipText(LOCTEXT("PatternTip", "Cue name. Empty or ending in _ adds the file name."))
+				.ToolTipText(LOCTEXT("PatternTip", "Cue name. Empty or ending in _ adds the file name. Starts with a game cue's whole name = gets that cue's settings, and can replace it in the tables."))
 				.Text_Lambda([Template]() { return FText::FromString(Template->Pattern); })
 				.OnTextChanged_Lambda([Template](const FText& T) { Template->Pattern = T.ToString(); })
+				.OnTextCommitted_Lambda([this](const FText&, ETextCommit::Type) { UpdateGameCues(); })
 			]
-			+ SHorizontalBox::Slot().FillWidth(0.28f).Padding(4, 0, 0, 0)
+			+ SHorizontalBox::Slot().FillWidth(0.4f).Padding(4, 0, 0, 0)
 			[
 				MakeCategoryCombo(&Template->Category, Template)
-			]
-			+ SHorizontalBox::Slot().FillWidth(0.28f).Padding(4, 0, 0, 0)
-			[
-				SNew(SEditableTextBox)
-				.HintText(LOCTEXT("RowTemplateHint", "copy from"))
-				.ToolTipText(LOCTEXT("RowTemplateTip", "Cue to copy settings from."))
-				.Text_Lambda([Template]() { return FText::FromString(Template->Template); })
-				.OnTextChanged_Lambda([Template](const FText& T) { Template->Template = T.ToString(); })
-				.OnTextCommitted_Lambda([this](const FText&, ETextCommit::Type) { FindTableRows(); })
 			]
 			+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
 			[
@@ -961,6 +1143,7 @@ void SAcbEditor::RebuildCueRows()
 						CueTemplates.Add(MakeShared<FAcbCueTemplate>());
 					}
 					RequestCueRowsRebuild();
+					UpdateGameCues();
 					return FReply::Handled();
 				})
 			]
@@ -968,31 +1151,68 @@ void SAcbEditor::RebuildCueRows()
 	}
 }
 
-TArray<FString> SAcbEditor::GetTemplateCueNames() const
+TArray<SAcbEditor::FGameCue> SAcbEditor::FindGameCues() const
 {
+	TArray<FGameCue> Found;
+	if (!Session.IsOpen())
+	{
+		return Found;
+	}
+	// Cues that belong together have to come from the same place, so a game cue's name only counts when every row has one.
+	bool bWholeNames = true;
 	TArray<FString> Names;
 	for (const TSharedPtr<FAcbCueTemplate>& Row : CueTemplates)
 	{
-		FString Name = Row->Template.TrimStartAndEnd();
-		if (Name.IsEmpty())
+		Names.Add(FAcbEditorSession::CueNameFor(Row->Pattern, NewAudioFile));
+		bWholeNames &= !Session.FindGameCueNamedIn(Names.Last()).IsEmpty();
+	}
+	for (int32 Index = 0; Index < CueTemplates.Num(); ++Index)
+	{
+		FGameCue Cue;
+		Cue.Name = Session.FindGameCueFor(Names[Index], *CueTemplates[Index], VisiblePresets, bWholeNames, Cue.bByName);
+		Found.Add(Cue);
+	}
+	return Found;
+}
+
+void SAcbEditor::UpdateGameCues()
+{
+	if (FindGameCues() != GameCues)
+	{
+		FindTableRows();
+	}
+}
+
+FText SAcbEditor::GetGameCuesText() const
+{
+	TArray<FString> Names;
+	for (const FGameCue& Cue : GameCues)
+	{
+		if (!Cue.Name.IsEmpty())
 		{
-			Name = TemplateCueName.TrimStartAndEnd();
-		}
-		if (!Name.IsEmpty())
-		{
-			Names.AddUnique(Name);
+			Names.AddUnique(Cue.Name);
 		}
 	}
-	return Names;
+	return Names.Num() == 0 ? LOCTEXT("GameCuesNone", "Sound settings: the sheet's usual ones")
+		: FText::Format(LOCTEXT("GameCues", "Sound settings like {0}"), FText::FromString(FString::Join(Names, TEXT(", "))));
 }
 
 void SAcbEditor::FindTableRows()
 {
 	TableCandidates.Reset();
+	GameCues = FindGameCues();
+	TArray<FString> Names;
+	for (const FGameCue& Cue : GameCues)
+	{
+		if (Cue.bByName && !Cue.Name.IsEmpty())
+		{
+			Names.AddUnique(Cue.Name);
+		}
+	}
 	if (Session.IsOpen() && GetDefault<UAcbEditorSettings>()->bUpdateDataTables)
 	{
 		TArray<FString> Log;
-		for (AcbTableRows::FPlannedRow& Row : AcbTableRows::Find(GetTemplateCueNames(), Log))
+		for (AcbTableRows::FPlannedRow& Row : AcbTableRows::Find(Names, Log))
 		{
 			TableCandidates.Add(MakeShared<AcbTableRows::FPlannedRow>(MoveTemp(Row)));
 		}
@@ -1178,6 +1398,7 @@ void SAcbEditor::OpenFile(const FString& AcbPath, const FString& AwbPath, const 
 	ClearPending();
 	if (!(Session.IsOpen() && FPaths::IsSamePath(Session.GetAcbPath(), AcbPath)) || !CueSheetFolder.IsEmpty())
 	{
+		ChunkId = 0;
 		ImportFolder = CueSheetFolder;
 	}
 	FString Awb = AwbPath.IsEmpty() ? FAcbEditorSession::FindSiblingAwb(AcbPath) : AwbPath;
@@ -1206,7 +1427,6 @@ void SAcbEditor::OpenFile(const FString& AcbPath, const FString& AwbPath, const 
 	}
 	AttachTemplate();
 	AddLog(TEXT("Opened ") + AcbPath + (Session.GetAwbPath().IsEmpty() ? FString() : TEXT(" + ") + Session.GetAwbPath()));
-	TemplateCueName.Reset();
 	AudioSourceName.Reset();
 	RefreshPresets();
 	RefreshCategories();
@@ -1388,8 +1608,8 @@ void SAcbEditor::OnNewClicked()
 	}
 	ClearPending();
 	GetMutableDefault<UAcbEditorSettings>()->RememberOwnSheet(Name, Type);
+	ChunkId = 0;
 	ImportFolder = UAcbEditorSettings::GameSheetFolder(Type);
-	TemplateCueName.Reset();
 	AudioSourceName.Reset();
 	RefreshPresets();
 	RefreshCategories();
@@ -1550,6 +1770,7 @@ void SAcbEditor::OnSaveClicked(bool bImport)
 		AcbImportBridge::FRequest Request;
 		Request.AcbFile = Result.AcbPath;
 		Request.PackagePath = CueSheetFolder;
+		Request.ChunkId = ChunkId;
 		Request.bHasStreamingAwb = !Result.AwbPath.IsEmpty();
 		Request.AwbDirectory = Settings->AwbDirectory;
 		Request.bStageAwbForPackaging = Settings->bAddAwbFolderToPackaging;
@@ -1573,11 +1794,22 @@ void SAcbEditor::OnSaveClicked(bool bImport)
 		{
 			AddLog(Line);
 		}
+		if (bImported)
+		{
+			ChunkId = 0;
+			TArray<UPackage*> ToSave;
+			LabelJukeboxPictures(ToSave);
+			if (ToSave.Num() > 0 && Settings->bSaveAssetsAfterImport)
+			{
+				UEditorLoadingAndSavingUtils::SavePackages(ToSave, true);
+			}
+		}
 		AddLog(bImported ? FString(TEXT("Import done.")) : FString(TEXT("ERROR: ")) + Error);
 		if (bImported && Settings->bUpdateDataTables)
 		{
 			ClearPending();
 		}
+		LoadJukebox(FString(Jukebox.Cue));
 	}
 }
 
@@ -1600,26 +1832,23 @@ void SAcbEditor::AddTrack()
 		AddLog(TEXT("ERROR: pick the audio file first."));
 		return;
 	}
+	UpdateGameCues();
 	TArray<FAcbCueTemplate> Cues;
-	for (const TSharedPtr<FAcbCueTemplate>& Row : CueTemplates)
+	for (int32 Index = 0; Index < CueTemplates.Num(); ++Index)
 	{
-		Cues.Add(*Row);
+		Cues.Add(*CueTemplates[Index]);
+		Cues.Last().Template = GameCues.IsValidIndex(Index) ? GameCues[Index].Name : FString();
 	}
 	FString Message;
 	TArray<FString> Names;
-	if (Report(Session.AddTrack(NewAudioFile, Cues, TemplateCueName, bLoopNewTrack, Message, &Names), Message))
+	if (Report(Session.AddTrack(NewAudioFile, Cues, FString(), bLoopNewTrack, Message, &Names), Message))
 	{
 		TMap<FString, FString> CueMap;
 		for (int32 Index = 0; Index < CueTemplates.Num() && Index < Names.Num(); ++Index)
 		{
-			FString From = CueTemplates[Index]->Template.TrimStartAndEnd();
-			if (From.IsEmpty())
+			if (GameCues.IsValidIndex(Index) && GameCues[Index].bByName && !GameCues[Index].Name.IsEmpty())
 			{
-				From = TemplateCueName.TrimStartAndEnd();
-			}
-			if (!From.IsEmpty())
-			{
-				CueMap.Add(From, Names[Index]);
+				CueMap.Add(GameCues[Index].Name, Names[Index]);
 			}
 		}
 		for (const TSharedPtr<AcbTableRows::FPlannedRow>& Candidate : TableCandidates)
@@ -1642,6 +1871,15 @@ void SAcbEditor::AddTrack()
 		}
 		NewAudioFile.Reset();
 		ResetCueNames();
+		UpdateGameCues();
+		// Show what was added, for its jukebox labels.
+		const TSharedPtr<FAcbCueRow>* AddedRow = Names.Num() > 0 ? VisibleRows.FindByPredicate([&Names](const TSharedPtr<FAcbCueRow>& Row) { return Row->Name == Names[0]; }) : nullptr;
+		if (AddedRow)
+		{
+			ListView->SetSelection(*AddedRow);
+			ListView->RequestScrollIntoView(*AddedRow);
+		}
+		LoadJukebox(Names.Num() > 0 ? Names[0] : FString());
 	}
 }
 
@@ -1679,6 +1917,7 @@ void SAcbEditor::NoteRename(const FString& OldName, const FString& NewName)
 		RenamedCues.Add(Original, NewName);
 	}
 	AcbTableRows::RenameCue(PendingRows, OldName, NewName);
+	LoadJukebox(NewName);
 }
 
 void SAcbEditor::NoteDelete(const FString& Name)
@@ -1694,6 +1933,7 @@ void SAcbEditor::NoteDelete(const FString& Name)
 	RenamedCues.Remove(Original);
 	DeletedCues.AddUnique(Original);
 	AcbTableRows::RenameCue(PendingRows, Name, FString());
+	LoadJukebox(FString());
 }
 
 void SAcbEditor::ClearPending()
@@ -2555,6 +2795,11 @@ void SAcbEditor::OnSelectionChanged(TSharedPtr<FAcbCueRow> Item, ESelectInfo::Ty
 			}
 		}
 		SelectedSlot = 0;
+	}
+	const FString CueName = Item.IsValid() ? Item->Name : FString();
+	if (CueName.IsEmpty() || CueName != Jukebox.Cue)
+	{
+		LoadJukebox(CueName);
 	}
 	RefreshSlots();
 }

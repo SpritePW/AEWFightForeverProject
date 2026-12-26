@@ -36,6 +36,7 @@ namespace AcbCore
 		const Afs2Entry* Find(uint32_t Id) const;
 		uint32_t AddFile(const std::string& Utf8Path, std::optional<uint32_t> Id = std::nullopt);
 		void RemoveEntry(uint32_t Id);
+		uint32_t SetEntryStart(uint32_t Id, const std::vector<uint8_t>& NewStart, uint64_t OldStartSize, bool bAsNewEntry);
 
 		std::vector<uint8_t> BuildHeader() const;
 		uint64_t ComputeSize() const;

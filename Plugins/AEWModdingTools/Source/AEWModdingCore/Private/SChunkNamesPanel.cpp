@@ -12,6 +12,7 @@
 #include "Misc/Paths.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Input/SNumericEntryBox.h"
 #include "Widgets/Input/SSearchBox.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
@@ -372,6 +373,8 @@ void SChunkNamesPanel::Construct(const FArguments& InArgs)
 	AddedHandle = AR.OnAssetAdded().AddSP(this, &SChunkNamesPanel::OnAssetChanged);
 	RemovedHandle = AR.OnAssetRemoved().AddSP(this, &SChunkNamesPanel::OnAssetChanged);
 	RenamedHandle = AR.OnAssetRenamed().AddSP(this, &SChunkNamesPanel::OnAssetRenamed);
+	AEWPackaging::OnChunksChanged().AddSP(this, &SChunkNamesPanel::OnChunksChanged);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.AddSP(this, &SChunkNamesPanel::OnObjectChanged);
 
 	Refresh();
 }
@@ -403,6 +406,21 @@ void SChunkNamesPanel::QueueRefresh()
 	RefreshAt = FPlatformTime::Seconds() + 1.0;
 }
 
+void SChunkNamesPanel::OnChunksChanged()
+{
+	bRefreshPending = true;
+	RefreshAt = 0.0;
+}
+
+// A label edited by hand, in its own window.
+void SChunkNamesPanel::OnObjectChanged(UObject* Object, FPropertyChangedEvent&)
+{
+	if (Object && Object->IsA<UPrimaryAssetLabel>())
+	{
+		OnChunksChanged();
+	}
+}
+
 void SChunkNamesPanel::OnAssetChanged(const FAssetData& Asset)
 {
 	QueueRefresh();
@@ -416,6 +434,7 @@ void SChunkNamesPanel::OnAssetRenamed(const FAssetData& Asset, const FString& Ol
 void SChunkNamesPanel::Refresh()
 {
 	const int32 SelectedChunk = Selected.IsValid() ? Selected->Chunk : INDEX_NONE;
+	const TArray<TWeakObjectPtr<UPrimaryAssetLabel>> SelectedBefore = Selected.IsValid() ? Selected->LabelObjects : TArray<TWeakObjectPtr<UPrimaryAssetLabel>>();
 	IAssetRegistry& AR = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
 	TArray<FAssetData> Labels;
 	AR.GetAssetsByClass(UPrimaryAssetLabel::StaticClass()->GetFName(), Labels, true);
@@ -491,6 +510,14 @@ void SChunkNamesPanel::Refresh()
 		if (Item->Chunk == SelectedChunk)
 		{
 			Keep = Item;
+		}
+	}
+	for (int32 Index = 0; !Keep.IsValid() && Index < VisibleItems.Num(); ++Index)
+	{
+		// The chunk is gone because its last label moved: go along with it.
+		if (SelectedBefore.Num() > 0 && VisibleItems[Index]->LabelObjects.Contains(SelectedBefore[0]))
+		{
+			Keep = VisibleItems[Index];
 		}
 	}
 	if (Keep.IsValid() && ListView.IsValid())
@@ -648,8 +675,14 @@ TSharedRef<ITableRow> SChunkNamesPanel::OnGenerateRow(TSharedPtr<FChunkNameItem>
 TSharedRef<ITableRow> SChunkNamesPanel::OnGenerateLabelRow(TSharedPtr<TWeakObjectPtr<UPrimaryAssetLabel>> Item, const TSharedRef<STableViewBase>& Owner)
 {
 	const TWeakObjectPtr<UPrimaryAssetLabel> Label = *Item;
+	const FString Package = Label.IsValid() ? Label->GetOutermost()->GetName() : FString();
+	const bool bCanMove = Label.IsValid() && !AEWPackaging::IsEssentialLabel(Package)
+		&& FPackageName::ObjectPathToPackageName(AEWPackaging::Settings()->DataTablesLabel) != Package;
 	return SNew(STableRow<TSharedPtr<TWeakObjectPtr<UPrimaryAssetLabel>>>, Owner)
 		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+			[
 			SNew(SCheckBox)
 			.ToolTipText(LOCTEXT("CookLabelTip", "Cook and package this label."))
 			.IsChecked_Lambda([Label]() { return IsCooked(Label.Get()) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
@@ -663,6 +696,34 @@ TSharedRef<ITableRow> SChunkNamesPanel::OnGenerateLabelRow(TSharedPtr<TWeakObjec
 			[
 				SNew(STextBlock).Text(FText::FromString(Label.IsValid() ? Label->GetName() : FString()))
 				.ToolTipText(FText::FromString(Label.IsValid() ? Label->GetPathName() : FString()))
+			]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 1, 2, 1)
+			[
+				SNew(SBox).WidthOverride(60.f)
+				[
+					SNew(SNumericEntryBox<int32>)
+					.AllowSpin(false)
+					.IsEnabled(bCanMove)
+					.ToolTipText(bCanMove ? LOCTEXT("MoveLabelTip", "Chunk of this label. Type the chunk of another mod to pack them together. 1 to 11 are reserved.")
+						: LOCTEXT("FixedLabelTip", "Part of Essentials."))
+					.Value_Lambda([Label]() { return Label.IsValid() ? TOptional<int32>(Label->Rules.ChunkId) : TOptional<int32>(); })
+					.OnValueCommitted_Lambda([this, Label](int32 Value, ETextCommit::Type)
+					{
+						if (!Label.IsValid() || Label->Rules.ChunkId == Value)
+						{
+							return;
+						}
+						if (AEWPackaging::IsReservedChunk(Value))
+						{
+							AddLog(FString::Printf(TEXT("%d is reserved. Use %d or higher."), Value, AEWPackaging::FirstModChunk));
+							return;
+						}
+						TArray<FString> Lines;
+						AEWPackaging::SetLabelChunk(Label.Get(), Value, &Lines);
+						for (const FString& Line : Lines) AddLog(Line);
+					})
+				]
 			]
 		];
 }

@@ -1,6 +1,7 @@
 #include "AcbTableRows.h"
 #include "AcbEditorSession.h"
 #include "AcbEditorSettings.h"
+#include "AEWDummies.h"
 #include "AEWTableUtils.h"
 
 #include "DataTableEditorUtils.h"
@@ -269,6 +270,12 @@ namespace AcbTableRowsLocal
 		return Name;
 	}
 
+	// A name as the game shows it.
+	FString LabelText(const FString& Name)
+	{
+		return Name.Replace(TEXT("_"), TEXT(" "));
+	}
+
 	struct FRewrite
 	{
 		FString CueFolder;
@@ -428,7 +435,7 @@ namespace AcbTableRowsLocal
 			}
 			else if (bTopLevel && !Context.bLinked && !Plan.To.IsEmpty())
 			{
-				Text = FText::FromString(Plan.To);
+				Text = FText::FromString(LabelText(Plan.To));
 			}
 			return;
 		}
@@ -568,6 +575,152 @@ namespace AcbTableRowsLocal
 			{
 				Out.Add(Text->GetPropertyValue_InContainer(Data).ToString());
 			}
+		}
+	}
+}
+
+const FAcbRowTable* AcbTableRows::MusicTable()
+{
+	return GetDefault<UAcbEditorSettings>()->RowTables.FindByPredicate([](const FAcbRowTable& Entry) { return Entry.Table.GetAssetName() == TEXT("DT_MMusicList"); });
+}
+
+FName AcbTableRows::FindRowOfCue(const UDataTable* Table, const FString& Cue)
+{
+	if (Table && Table->GetRowStruct())
+	{
+		for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
+		{
+			TArray<FString> Cues;
+			AcbTableRowsLocal::CollectCues(Table->GetRowStruct(), Row.Value, Cues);
+			if (Cues.ContainsByPredicate([&Cue](const FString& Name) { return Name.Equals(Cue, ESearchCase::IgnoreCase); }))
+			{
+				return Row.Key;
+			}
+		}
+	}
+	return NAME_None;
+}
+
+FString AcbTableRows::GetField(const UDataTable* Table, FName Row, FName Field)
+{
+	const uint8* Data = Table ? Table->FindRowUnchecked(Row) : nullptr;
+	FProperty* Property = Data ? Table->GetRowStruct()->FindPropertyByName(Field) : nullptr;
+	return Property ? AcbTableRowsLocal::ExportField(Property, Property->ContainerPtrToValuePtr<void>(Data)) : FString();
+}
+
+FString AcbTableRows::GetAutomaticField(const FPlannedRow& Row, FName Field)
+{
+	const UDataTable* Table = AcbTableRowsLocal::Load(Row.Table);
+	const FString Old = GetField(Table, Row.TemplateRow, Field);
+	if (Old.IsEmpty() || !CastField<FTextProperty>(Table->GetRowStruct()->FindPropertyByName(Field)))
+	{
+		return Old;
+	}
+	const FString New = Substitute(Old, Row.From, Row.To);
+	return New != Old || Row.To.IsEmpty() ? New : AcbTableRowsLocal::LabelText(Row.To);
+}
+
+TArray<FString> AcbTableRows::GetEnumOptions(const UDataTable* Table, FName Field)
+{
+	TArray<FString> Out;
+	FNumericProperty* Underlying = nullptr;
+	FProperty* Property = Table && Table->GetRowStruct() ? Table->GetRowStruct()->FindPropertyByName(Field) : nullptr;
+	const UEnum* Enum = Property ? AcbTableRowsLocal::GetEnum(Property, Underlying) : nullptr;
+	for (int32 Index = 0; Enum && Index < Enum->NumEnums() - 1; ++Index)
+	{
+		Out.Add(Enum->GetNameStringByIndex(Index));
+	}
+	return Out;
+}
+
+bool AcbTableRows::SetField(const FAcbRowTable& Entry, FName RowName, FName Field, const FString& Value, TArray<UPackage*>& ToSave, TArray<FString>& OutLog)
+{
+	using namespace AcbTableRowsLocal;
+	UDataTable* Table = Load(Entry.NewTable);
+	const uint8* Current = Table ? Table->FindRowUnchecked(RowName) : nullptr;
+	const UScriptStruct* Struct = Table ? Table->GetRowStruct() : nullptr;
+	FProperty* Property = Current ? Struct->FindPropertyByName(Field) : nullptr;
+	if (!Property || !IsWritable(Table, OutLog))
+	{
+		OutLog.Add(FString::Printf(TEXT("ERROR: row %s couldn't be changed."), *RowName.ToString()));
+		return false;
+	}
+	FRowBuffer Row(Struct, Current);
+	void* Data = Property->ContainerPtrToValuePtr<void>(Row.Memory);
+	const FString Old = ExportField(Property, Data);
+	bool bSet = true;
+	if (FTextProperty* Text = CastField<FTextProperty>(Property))
+	{
+		Text->SetPropertyValue(Data, FText::FromString(Value));
+	}
+	else if (FSoftObjectProperty* Soft = CastField<FSoftObjectProperty>(Property))
+	{
+		Soft->SetPropertyValue(Data, FSoftObjectPtr(FSoftObjectPath(Value)));
+	}
+	else
+	{
+		bSet = SetEnumByName(Property, Data, Value);
+	}
+	if (!bSet)
+	{
+		OutLog.Add(FString::Printf(TEXT("ERROR: '%s' isn't a valid %s."), *Value, *Authored(Struct, Property)));
+		return false;
+	}
+	FProperty* UnlockField = FindUnlockField(Struct);
+	const int32 UnlockId = UnlockField ? CastField<FIntProperty>(UnlockField)->GetPropertyValue_InContainer(Row.Memory) : 0;
+	AEWTables::ReplaceRow(Table, RowName, Row);
+	ToSave.AddUnique(Table->GetOutermost());
+	OutLog.Add(FString::Printf(TEXT("%s row %s: %s = %s"), *Table->GetName(), *RowName.ToString(), *Authored(Struct, Property), *Value));
+
+	UDataTable* Unlocks = Field == TEXT("SongTitle") && UnlockId > 0 ? Load(Entry.UnlockNewTable) : nullptr;
+	const UScriptStruct* UnlockStruct = Unlocks ? Unlocks->GetRowStruct() : nullptr;
+	FTextProperty* Display = UnlockStruct ? CastField<FTextProperty>(UnlockStruct->FindPropertyByName(TEXT("DisplayText"))) : nullptr;
+	const FName UnlockRow = Display ? FindRowByInt(Unlocks, FindIntField(UnlockStruct, TEXT("UniqueID")), UnlockId) : FName();
+	if (!UnlockRow.IsNone() && IsWritable(Unlocks, OutLog))
+	{
+		FRowBuffer Unlock(UnlockStruct, Unlocks->FindRowUnchecked(UnlockRow));
+		if (Display->GetPropertyValue_InContainer(Unlock.Memory).ToString() == Old)
+		{
+			Display->SetPropertyValue_InContainer(Unlock.Memory, FText::FromString(Value));
+			AEWTables::ReplaceRow(Unlocks, UnlockRow, Unlock);
+			ToSave.AddUnique(Unlocks->GetOutermost());
+			OutLog.Add(FString::Printf(TEXT("%s row %s: DisplayText = %s"), *Unlocks->GetName(), *UnlockRow.ToString(), *Value));
+		}
+	}
+	return true;
+}
+
+void AcbTableRows::CollectOwnAssets(const FAcbRowTable& Entry, const TSet<FString>& Cues, FName Field, TArray<UObject*>& Out)
+{
+	const UDataTable* Table = AcbTableRowsLocal::Load(Entry.Table);
+	const UDataTable* NewTable = AcbTableRowsLocal::Load(Entry.NewTable);
+	const FSoftObjectProperty* Soft = Table && NewTable && NewTable->GetRowStruct() ? CastField<FSoftObjectProperty>(NewTable->GetRowStruct()->FindPropertyByName(Field)) : nullptr;
+	if (!Soft || Table->GetRowStruct() != NewTable->GetRowStruct())
+	{
+		return;
+	}
+	TSet<FString> GameAssets;
+	for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
+	{
+		if (!NewTable->GetRowMap().Contains(Row.Key))
+		{
+			GameAssets.Add(Soft->GetPropertyValue_InContainer(Row.Value).ToSoftObjectPath().GetLongPackageName());
+		}
+	}
+	for (const TPair<FName, uint8*>& Row : NewTable->GetRowMap())
+	{
+		TArray<FString> RowCues;
+		AcbTableRowsLocal::CollectCues(NewTable->GetRowStruct(), Row.Value, RowCues);
+		const FSoftObjectPath Path = Soft->GetPropertyValue_InContainer(Row.Value).ToSoftObjectPath();
+		const FString Package = Path.GetLongPackageName();
+		if (Path.IsNull() || GameAssets.Contains(Package) || AEWDummies::IsDummy(Package) || !Package.StartsWith(TEXT("/Game/"))
+			|| !RowCues.ContainsByPredicate([&Cues](const FString& Cue) { return Cues.Contains(Cue); }))
+		{
+			continue;
+		}
+		if (UObject* Asset = Path.TryLoad())
+		{
+			Out.AddUnique(Asset);
 		}
 	}
 }

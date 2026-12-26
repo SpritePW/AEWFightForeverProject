@@ -4,6 +4,7 @@
 
 #include "AssetThumbnail.h"
 #include "DesktopPlatformModule.h"
+#include "Engine/DataTable.h"
 #include "Framework/Application/SlateApplication.h"
 #include "IDesktopPlatform.h"
 #include "LevelSequence.h"
@@ -62,7 +63,7 @@ void SEntranceMaker::Construct(const FArguments& InArgs)
 
 	auto Row = [](const FText& Label, TSharedRef<SWidget> Content, const FText& Tip = FText::GetEmpty())
 	{
-		return AEWToolUI::MakeRow(Label, Content, Tip, 110.f);
+		return AEWToolUI::MakeRow(Label, Content, Tip);
 	};
 
 	TSharedRef<SWidget> Side = AEWToolUI::MakeSidePanel(
@@ -167,6 +168,15 @@ void SEntranceMaker::Construct(const FArguments& InArgs)
 				SNew(STextBlock)
 				.AutoWrapText(true)
 				.Text(this, &SEntranceMaker::GetPlanText))
+		]
+
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+		[
+			AEWToolUI::MakePackagingSection(&Request.ChunkID, [this]()
+			{
+				return Request.ShortName.IsEmpty() || Request.EntranceID <= 0 ? FString()
+					: EntranceMaker::FolderFor(Request) / (TEXT("PAL_") + EntranceMaker::AssetBase(Request));
+			})
 		]
 
 		+ SVerticalBox::Slot().AutoHeight()
@@ -291,18 +301,18 @@ void SEntranceMaker::CheckOnly()
 	TArray<FString> Errors;
 	TArray<FString> Warnings;
 	EntranceMaker::Validate(Tables, Request, Errors, Warnings);
-	LogText.Reset();
+	AddLog(TEXT("---- check"));
 	for (const FString& E : Errors) AddLog(TEXT("ERROR: ") + E);
 	for (const FString& W : Warnings) AddLog(TEXT("warning: ") + W);
 	if (Errors.Num() == 0)
 	{
-		AddLog(TEXT("OK: ready to make the entrance."));
+		AddLog(TEXT("OK - ready to make."));
 	}
 }
 
 void SEntranceMaker::DoMake()
 {
-	LogText.Reset();
+	AddLog(TEXT("---- make ") + Request.DisplayName);
 	TArray<FString> Log;
 	const bool bOk = EntranceMaker::MakeEntrance(Tables, Request, Log);
 	for (const FString& Line : Log) AddLog(Line);
@@ -310,6 +320,7 @@ void SEntranceMaker::DoMake()
 	{
 		AddLog(TEXT("In game: pick the entrance in Create > Entrance (it is unlocked)."));
 		Request.bOverwrite = true;
+		Request.ChunkID = 0;
 	}
 }
 

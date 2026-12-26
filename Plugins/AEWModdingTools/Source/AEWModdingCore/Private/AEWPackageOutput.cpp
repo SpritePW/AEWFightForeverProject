@@ -1,6 +1,7 @@
 #include "AEWPackaging.h"
 #include "AEWDummies.h"
 #include "AEWModdingSettings.h"
+#include "AEWOriginals.h"
 #include "AEWStandalone.h"
 #include "AssetRegistryModule.h"
 #include "Engine/PrimaryAssetLabel.h"
@@ -357,6 +358,13 @@ namespace AEWPackaging
 			return 0;
 		}
 		Members.Sort();
+		for (const FString& Member : Members)
+		{
+			if (Member.EndsWith(TEXT(".utoc")))
+			{
+				AEWOriginals::AddTo(Member, Log);
+			}
+		}
 		if (Found.Contains(EssentialsChunk()) && TablesPak != EssentialsPak())
 		{
 			TArray<FString> Paks;
@@ -491,6 +499,14 @@ namespace AEWPackaging
 			Zips.FindOrAdd(ZipName).Add(Target);
 			Loose.Add(Target);
 			Done.Add(Chunk);
+		}
+
+		for (const FString& File : Loose)
+		{
+			if (File.EndsWith(TEXT(".utoc")))
+			{
+				AEWOriginals::AddTo(File, Log);
+			}
 		}
 
 		TArray<FString> ZipNames;

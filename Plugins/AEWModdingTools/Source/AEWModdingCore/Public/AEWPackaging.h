@@ -20,6 +20,9 @@ namespace AEWPackaging
 
 	AEWMODDINGCORE_API bool IsEssentialLabel(const FString& LabelPackage);
 
+	// Labels the assets for Essentials_P and adds the label to Essential Mods. Others in their folder are left out.
+	AEWMODDINGCORE_API void AddToEssentials(const FString& LabelPackage, const TArray<UObject*>& Assets, TArray<UPackage*>& ToSave, TArray<FString>* Log = nullptr);
+
 	// Gives the labels in Essential Mods the Essentials chunk.
 	AEWMODDINGCORE_API void ApplyEssentialLabels(TArray<UPackage*>& ToSave, TArray<FString>* Log = nullptr);
 
@@ -57,9 +60,32 @@ namespace AEWPackaging
 
 	AEWMODDINGCORE_API FString OutputFolderFor(const FString& PackageFolder);
 
+	// 1 to 11 are the game's and Essentials'. Every other chunk can be used, also by several mods together.
+	constexpr int32 FirstModChunk = 12;
+
+	AEWMODDINGCORE_API bool IsReservedChunk(int32 ChunkId);
+
 	AEWMODDINGCORE_API int32 NextFreeChunkId();
 
+	// The chunk the label has, else the next free one.
 	AEWMODDINGCORE_API int32 ChunkForLabel(const FString& LabelPackage);
+
+	// The chunk to use for a label: Wanted when it isn't 0 (automatic) or reserved.
+	AEWMODDINGCORE_API int32 ResolveChunk(const FString& LabelPackage, int32 Wanted, TArray<FString>* Log = nullptr);
+
+	// Which mods are in which chunk, without the reserved ones and without the mod of ExceptLabel.
+	AEWMODDINGCORE_API void GetModsByChunk(TMap<int32, TArray<FString>>& Out, const FString& ExceptLabel = FString());
+
+	// For the user: where the label goes and what is packed with it.
+	AEWMODDINGCORE_API FText DescribeChunk(const FString& LabelPackage, int32 Wanted);
+
+	// The label when it is made already.
+	AEWMODDINGCORE_API UPrimaryAssetLabel* FindLabelAsset(const FString& LabelPackage);
+
+	// Moves a label to another chunk and saves it. The pak name goes along when nothing else is in the old chunk.
+	AEWMODDINGCORE_API bool SetLabelChunk(UPrimaryAssetLabel* Label, int32 ChunkId, TArray<FString>* Log = nullptr);
+
+	AEWMODDINGCORE_API FSimpleMulticastDelegate& OnChunksChanged();
 
 	AEWMODDINGCORE_API UPrimaryAssetLabel* UpdateLabel(const FString& LabelPackage, int32 ChunkId, const TArray<UObject*>& Assets,
 		bool bLabelDirectory, bool bRecursive, TArray<UPackage*>& ToSave, TArray<FString>* Log = nullptr);

@@ -5,8 +5,11 @@
 #include "Framework/Application/SlateApplication.h"
 #include "ToolMenus.h"
 #include "Widgets/Docking/SDockTab.h"
+#include "EditPartMakerCore.h"
 #include "SEditPartMaker.h"
+#include "OldModImporter.h"
 #include "AEWTableUtils.h"
+#include "AssetRegistryModule.h"
 
 #define LOCTEXT_NAMESPACE "AEWEditPartMaker"
 
@@ -24,10 +27,24 @@ public:
 			.SetMenuType(ETabSpawnerMenuType::Hidden);
 
 		UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FAEWEditPartMakerModule::RegisterMenus));
+
+		if (!IsRunningCommandlet())
+		{
+			IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
+			if (Registry.IsLoadingAssets())
+			{
+				FilesLoaded = Registry.OnFilesLoaded().AddRaw(this, &FAEWEditPartMakerModule::MakeSharedMaterials);
+			}
+			else
+			{
+				MakeSharedMaterials();
+			}
+		}
 	}
 
 	virtual void ShutdownModule() override
 	{
+		RemoveFilesLoaded();
 		UToolMenus::UnRegisterStartupCallback(this);
 		UToolMenus::UnregisterOwner(this);
 		if (FSlateApplication::IsInitialized())
@@ -37,6 +54,30 @@ public:
 	}
 
 private:
+	// They come with the project; this only makes them when they are missing.
+	void MakeSharedMaterials()
+	{
+		RemoveFilesLoaded();
+		TArray<FString> Lines;
+		OldModImporter::MakeSharedMaterials(Lines);
+		for (const FString& Line : Lines)
+		{
+			UE_LOG(LogAEWEditPartMaker, Display, TEXT("%s"), *Line);
+		}
+	}
+
+	void RemoveFilesLoaded()
+	{
+		if (FilesLoaded.IsValid())
+		{
+			if (FAssetRegistryModule* Module = FModuleManager::GetModulePtr<FAssetRegistryModule>("AssetRegistry"))
+			{
+				Module->Get().OnFilesLoaded().Remove(FilesLoaded);
+			}
+			FilesLoaded.Reset();
+		}
+	}
+
 	TSharedRef<SDockTab> SpawnTab(const FSpawnTabArgs&)
 	{
 		TSharedRef<SEditPartMaker> Panel = SNew(SEditPartMaker);
@@ -104,6 +145,7 @@ private:
 		}
 	}
 
+	FDelegateHandle FilesLoaded;
 	TWeakPtr<SEditPartMaker> Panel_;
 	TWeakObjectPtr<USkeletalMesh> PendingMesh;
 };

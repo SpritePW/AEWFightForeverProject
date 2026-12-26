@@ -932,12 +932,14 @@ namespace AEWStandalone
 			}
 			const FString Zip = ZipFor(M.Chunk, M.Name);
 			const FString Key = Zip.ToLower();
-			int32 Index = INDEX_NONE;
-			if (const int32* Known = ByZip.Find(Key))
+			// Mods in the same chunk are one pak, also when the chunk has no name yet.
+			int32 Index = Out.IndexOfByPredicate([&M](const FUnit& Unit) { return Unit.Chunks.Contains(M.Chunk); });
+			if (Index == INDEX_NONE)
 			{
-				Index = *Known;
+				const int32* Known = ByZip.Find(Key);
+				Index = Known ? *Known : INDEX_NONE;
 			}
-			else
+			if (Index == INDEX_NONE)
 			{
 				Index = Out.AddDefaulted();
 				Out[Index].Zip = Zip;

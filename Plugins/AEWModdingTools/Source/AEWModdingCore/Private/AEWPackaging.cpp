@@ -1,6 +1,7 @@
 #include "AEWPackaging.h"
 #include "AEWDummies.h"
 #include "AEWModdingSettings.h"
+#include "AEWOwnership.h"
 #include "AEWTableUtils.h"
 
 #include "AssetRegistryModule.h"
@@ -106,6 +107,29 @@ namespace AEWPackaging
 		});
 	}
 
+	// Labels of other mods pull in the assets they use. With the same priority the cook fails when one label is on and the other off.
+	static const int32 EssentialPriority = 20;
+
+	void AddToEssentials(const FString& LabelPackage, const TArray<UObject*>& Assets, TArray<UPackage*>& ToSave, TArray<FString>* Log)
+	{
+		// Not recursive: what the assets use is the game's.
+		UPrimaryAssetLabel* Label = UpdateLabel(LabelPackage, EssentialsChunk(), Assets, false, false, ToSave, Log);
+		if (!Label)
+		{
+			return;
+		}
+		Label->Rules.Priority = EssentialPriority;
+		if (IsEssentialLabel(LabelPackage))
+		{
+			return;
+		}
+		UAEWModdingSettings* Config = GetMutableDefault<UAEWModdingSettings>();
+		const FString Package = NormDir(LabelPackage);
+		Config->EssentialLabels.Add(FSoftObjectPath(Package + TEXT(".") + FPackageName::GetShortName(Package)));
+		Config->SaveConfig();
+		Config->UpdateDefaultConfigFile();
+	}
+
 	void ApplyEssentialLabels(TArray<UPackage*>& ToSave, TArray<FString>* Log)
 	{
 		const int32 Chunk = EssentialsChunk();
@@ -130,7 +154,150 @@ namespace AEWPackaging
 				Label->MarkPackageDirty();
 				ToSave.AddUnique(Label->GetOutermost());
 			}
+			if (!Label->Rules.bApplyRecursively && Label->Rules.Priority < EssentialPriority)
+			{
+				Label->Modify();
+				Label->Rules.Priority = EssentialPriority;
+				Label->MarkPackageDirty();
+				ToSave.AddUnique(Label->GetOutermost());
+			}
 		}
+	}
+
+	template <typename FuncType>
+	static void ForEachLabel(FuncType Fn)
+	{
+		TArray<FAssetData> Labels;
+		FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get().GetAssetsByClass(UPrimaryAssetLabel::StaticClass()->GetFName(), Labels, true);
+		for (const FAssetData& Asset : Labels)
+		{
+			if (UPrimaryAssetLabel* Label = Cast<UPrimaryAssetLabel>(Asset.GetAsset()))
+			{
+				Fn(*Label, Asset.PackageName.ToString());
+			}
+		}
+	}
+
+	FSimpleMulticastDelegate& OnChunksChanged()
+	{
+		static FSimpleMulticastDelegate Delegate;
+		return Delegate;
+	}
+
+	bool IsReservedChunk(int32 ChunkId)
+	{
+		return ChunkId < FirstModChunk || ChunkId == EssentialsChunk();
+	}
+
+	static void ChunkMoved(const UPrimaryAssetLabel* Label, int32 From, int32 To, TArray<FString>* Log)
+	{
+		if (From > 0)
+		{
+			AddLog(Log, FString::Printf(TEXT("%s: chunk %d -> %d"), *Label->GetName(), From, To));
+		}
+		if (!IsReservedChunk(From))
+		{
+			bool bUsed = false;
+			ForEachLabel([&bUsed, Label, From](const UPrimaryAssetLabel& Other, const FString&) { bUsed |= &Other != Label && Other.Rules.ChunkId == From; });
+			UAEWModdingSettings* Config = GetMutableDefault<UAEWModdingSettings>();
+			const int32 Old = Config->ChunkOutputs.IndexOfByPredicate([From](const FAEWChunkOutput& Out) { return Out.ChunkId == From; });
+			if (!bUsed && Old != INDEX_NONE)
+			{
+				if (IsReservedChunk(To) || Config->ChunkOutputs.ContainsByPredicate([To](const FAEWChunkOutput& Out) { return Out.ChunkId == To; }))
+				{
+					Config->ChunkOutputs.RemoveAt(Old);
+				}
+				else
+				{
+					Config->ChunkOutputs[Old].ChunkId = To;
+				}
+				Config->SaveConfig();
+				Config->UpdateDefaultConfigFile();
+			}
+		}
+		OnChunksChanged().Broadcast();
+	}
+
+	void GetModsByChunk(TMap<int32, TArray<FString>>& Out, const FString& ExceptLabel)
+	{
+		ForEachLabel([&Out, &ExceptLabel](const UPrimaryAssetLabel& Label, const FString& Package)
+		{
+			if (!IsReservedChunk(Label.Rules.ChunkId) && Package != ExceptLabel)
+			{
+				Out.FindOrAdd(Label.Rules.ChunkId).AddUnique(AEWOwnership::ModName(Package));
+			}
+		});
+		Out.KeySort(TLess<int32>());
+	}
+
+	int32 ResolveChunk(const FString& LabelPackage, int32 Wanted, TArray<FString>* Log)
+	{
+		if (!LabelPackage.IsEmpty() && IsEssentialLabel(LabelPackage))
+		{
+			return EssentialsChunk();
+		}
+		if (Wanted > 0 && !IsReservedChunk(Wanted))
+		{
+			return Wanted;
+		}
+		const int32 Chunk = ChunkForLabel(LabelPackage);
+		if (Wanted > 0)
+		{
+			AddLog(Log, FString::Printf(TEXT("warning: chunk %d is reserved, used %d."), Wanted, Chunk));
+		}
+		return Chunk;
+	}
+
+	FText DescribeChunk(const FString& LabelPackage, int32 Wanted)
+	{
+		if (!LabelPackage.IsEmpty() && IsEssentialLabel(LabelPackage))
+		{
+			return FText::FromString(FString::Printf(TEXT("In %s (chunk %d)."), *EssentialsPak(), EssentialsChunk()));
+		}
+		if (Wanted > 0 && IsReservedChunk(Wanted))
+		{
+			return FText::FromString(FString::Printf(TEXT("%d is reserved. Use %d or higher."), Wanted, FirstModChunk));
+		}
+		const int32 Chunk = ResolveChunk(LabelPackage, Wanted);
+		TMap<int32, TArray<FString>> Mods;
+		GetModsByChunk(Mods, LabelPackage);
+		FString Text = FString::Printf(TEXT("Chunk %d"), Chunk);
+		if (const TArray<FString>* Others = Mods.Find(Chunk))
+		{
+			Text += TEXT(", packed with ") + FString::Join(*Others, TEXT(", "));
+		}
+		else
+		{
+			Text += TEXT(", on its own");
+		}
+		const FAEWChunkOutput* Output = Settings()->ChunkOutputs.FindByPredicate([Chunk](const FAEWChunkOutput& Out) { return Out.ChunkId == Chunk; });
+		if (Output && !Output->Name.IsEmpty())
+		{
+			Text += FString::Printf(TEXT(" (pak: %s)"), *CleanModName(Output->Name));
+		}
+		return FText::FromString(Text + TEXT("."));
+	}
+
+	UPrimaryAssetLabel* FindLabelAsset(const FString& LabelPackage)
+	{
+		const FString Package = NormDir(LabelPackage);
+		return !LabelPackage.IsEmpty() && FPackageName::IsValidLongPackageName(Package) && FPackageName::DoesPackageExist(Package)
+			? LoadObject<UPrimaryAssetLabel>(nullptr, *(Package + TEXT(".") + FPackageName::GetShortName(Package)), nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr;
+	}
+
+	bool SetLabelChunk(UPrimaryAssetLabel* Label, int32 ChunkId, TArray<FString>* Log)
+	{
+		if (!Label || IsReservedChunk(ChunkId) || Label->Rules.ChunkId == ChunkId)
+		{
+			return false;
+		}
+		const int32 Old = Label->Rules.ChunkId;
+		Label->Modify();
+		Label->Rules.ChunkId = ChunkId;
+		Label->MarkPackageDirty();
+		UEditorLoadingAndSavingUtils::SavePackages({ Label->GetOutermost() }, false);
+		ChunkMoved(Label, Old, ChunkId, Log);
+		return true;
 	}
 
 	int32 NextFreeChunkId()
@@ -151,7 +318,7 @@ namespace AEWPackaging
 				}
 			}
 		}
-		int32 Id = FMath::Max(1, S->ChunkId);
+		int32 Id = FMath::Max(FirstModChunk, S->ChunkId);
 		while (Used.Contains(Id))
 		{
 			++Id;
@@ -163,6 +330,10 @@ namespace AEWPackaging
 	{
 		const FString PackageName = NormDir(LabelPackage);
 		const FString Name = FPackageName::GetShortName(PackageName);
+		if (LabelPackage.IsEmpty() || !FPackageName::IsValidLongPackageName(PackageName))
+		{
+			return NextFreeChunkId();
+		}
 		if (UPrimaryAssetLabel* L = LoadObject<UPrimaryAssetLabel>(nullptr, *(PackageName + TEXT(".") + Name), nullptr, LOAD_NoWarn | LOAD_Quiet))
 		{
 			if (L->Rules.ChunkId > 0)
@@ -199,7 +370,12 @@ namespace AEWPackaging
 		}
 
 		Label->Modify();
+		const int32 OldChunk = Label->Rules.ChunkId;
 		Label->Rules.ChunkId = ChunkId;
+		if (OldChunk != ChunkId)
+		{
+			ChunkMoved(Label, OldChunk, ChunkId, Log);
+		}
 		if (bNew || Label->Rules.CookRule == EPrimaryAssetCookRule::Unknown)
 		{
 			Label->Rules.CookRule = EPrimaryAssetCookRule::AlwaysCook;
@@ -1058,6 +1234,13 @@ namespace AEWPackaging
 			return false;
 		};
 
+		// Assets of the Essential Mods are in Essentials_P: other mods don't bring them along.
+		TArray<FString> EssentialFolders;
+		for (const FSoftObjectPath& Path : Settings()->EssentialLabels)
+		{
+			EssentialFolders.Add(FPackageName::GetLongPackagePath(Path.GetLongPackageName()));
+		}
+
 		TArray<FName> Queue = KeptPackages.Array();
 		TSet<FName> Seen(KeptPackages);
 		TArray<FString> Missing;
@@ -1075,6 +1258,10 @@ namespace AEWPackaging
 				Seen.Add(Dep);
 				const FString DepName = Dep.ToString();
 				if (!IsUnder(DepName, Root) || IsCookedGamePackage(DepName))
+				{
+					continue;
+				}
+				if (EssentialFolders.ContainsByPredicate([&DepName](const FString& Folder) { return IsUnder(DepName, Folder); }))
 				{
 					continue;
 				}

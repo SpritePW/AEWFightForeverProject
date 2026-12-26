@@ -318,6 +318,7 @@ namespace AcbCore
 		void SetSynthIgnoreLoop(size_t SynthIndex, bool bIgnore);
 		bool SynthIgnoresLoop(size_t SynthIndex) const;
 		size_t WaveformReferenceCount(size_t WaveformIndex) const;
+		void WriteAudioLoops();
 		void UpdateStreamAwbInfo(const std::vector<uint8_t>& AwbHeader, const std::array<uint8_t, 16>& AwbMd5);
 	};
 }

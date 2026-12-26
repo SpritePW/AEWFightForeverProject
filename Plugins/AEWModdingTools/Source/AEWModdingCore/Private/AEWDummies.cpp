@@ -517,6 +517,15 @@ namespace AEWDummies
 		return Dummies().Contains(FName(*PackageName));
 	}
 
+	void Register(const FString& PackageName)
+	{
+		if (!IsDummy(PackageName))
+		{
+			GDummies.Add(FName(*PackageName));
+			SaveList();
+		}
+	}
+
 	// Everything that lands in a mod's chunk without being listed: folders of labels, and what recursive labels depend on.
 	static void CollectPulled(const TArray<FAssetData>& Labels, TSet<FName>& Out)
 	{
@@ -595,6 +604,8 @@ namespace AEWDummies
 			}
 		}
 		const FString Audio = TEXT("/Game/GameData/Assets/Audio/");
+		// PAL_MasterMaterials is between the stand-ins for the game's materials.
+		const FString Masters = TEXT("/Game/GameData/Resources/Models/WrestlerData/_Common/Material/");
 		TSet<FName> Pulled;
 		bool bPulledRead = false;
 		TMap<FString, bool> Folders;
@@ -610,7 +621,7 @@ namespace AEWDummies
 			if (*Cooked && !Labelled.Contains(Name))
 			{
 				// Sheets of a mod are in the same folders as the sound dummies. A dummy that no label takes along ends up in pakchunk0, which isn't shipped.
-				if (Folder.StartsWith(Audio))
+				if (Folder.StartsWith(Audio) || Folder == Masters)
 				{
 					if (!bPulledRead)
 					{

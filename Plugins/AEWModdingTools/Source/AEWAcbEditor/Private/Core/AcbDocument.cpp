@@ -2387,12 +2387,128 @@ namespace AcbCore
 		}
 	}
 
+	void AcbDocument::WriteAudioLoops()
+	{
+		UtfTable* Waveforms = FindTable(HeaderWaveform);
+		const UtfTable* Synths = FindTable(HeaderSynth);
+		const UtfTable* Extensions = FindTable(HeaderWaveformExtension);
+		if (!Waveforms || !Synths || !Extensions || !Waveforms->HasColumn("ExtensionData"))
+		{
+			return;
+		}
+		std::vector<char> Heard(Waveforms->RowCount(), 0);
+		for (size_t Synth = 0; Synth < Synths->RowCount(); ++Synth)
+		{
+			const bool bIgnoresLoop = SynthIgnoresLoop(Synth);
+			for (const size_t Waveform : WaveformsFromSynth(Synth))
+			{
+				if (!bIgnoresLoop && Waveform < Heard.size())
+				{
+					Heard[Waveform] = 1;
+				}
+			}
+		}
+
+		struct AudioUse
+		{
+			HcaHeader Header;
+			std::vector<std::pair<std::vector<uint8_t>, std::vector<size_t>>> Loops;
+		};
+		for (const bool bStreaming : { false, true })
+		{
+			Afs2Archive* Archive = bStreaming ? StreamAwbArchive.get() : MemoryAwb();
+			if (!Archive)
+			{
+				continue;
+			}
+			const char* const IdColumn = bStreaming ? "StreamAwbId" : "MemoryAwbId";
+			std::map<uint32_t, AudioUse> Uses;
+			for (size_t Row = 0; Row < Waveforms->RowCount(); ++Row)
+			{
+				const WaveformInfo Info = Waveform(Row);
+				if (!Heard[Row] || Info.Encode != uint8_t(EncodeType::HCA) || Info.Streaming != (bStreaming ? 1 : 0))
+				{
+					continue;
+				}
+				const Afs2Entry* Entry = Archive->Find(Info.AwbId);
+				if (!Entry)
+				{
+					continue;
+				}
+				auto Use = Uses.find(Info.AwbId);
+				if (Use == Uses.end())
+				{
+					const std::optional<HcaHeader> Header = ReadHcaHeader(*Entry->Source, Entry->Offset, Entry->Size);
+					if (!Header)
+					{
+						continue;
+					}
+					Use = Uses.emplace(Info.AwbId, AudioUse{ *Header, {} }).first;
+				}
+				std::vector<uint8_t> Loop;
+				if (Info.bLoop)
+				{
+					const uint64_t Extension = Waveforms->GetUnsigned(Row, "ExtensionData");
+					if (Extension >= Extensions->RowCount())
+					{
+						continue;
+					}
+					const uint32_t LoopStart = uint32_t(Extensions->GetUnsigned(size_t(Extension), "LoopStart"));
+					const uint32_t LoopEnd = uint32_t(Extensions->GetUnsigned(size_t(Extension), "LoopEnd"));
+					if (LoopEnd <= LoopStart || LoopEnd > Use->second.Header.NumSamples)
+					{
+						continue;
+					}
+					Loop = MakeHcaLoop(Use->second.Header, LoopStart, LoopEnd);
+					if (Loop.empty())
+					{
+						continue;
+					}
+				}
+				auto& Loops = Use->second.Loops;
+				auto Same = std::find_if(Loops.begin(), Loops.end(), [&](const auto& Other) { return Other.first == Loop; });
+				if (Same == Loops.end())
+				{
+					Same = Loops.insert(Loops.end(), { Loop, {} });
+				}
+				Same->second.push_back(Row);
+			}
+
+			for (auto& Use : Uses)
+			{
+				auto& Loops = Use.second.Loops;
+				const HcaHeader& Header = Use.second.Header;
+				const std::vector<uint8_t> Current = HcaLoopOf(Header);
+				const auto Kept = std::find_if(Loops.begin(), Loops.end(), [&](const auto& Other) { return Other.first == Current; });
+				if (Kept != Loops.end())
+				{
+					std::rotate(Loops.begin(), Kept, Kept + 1);
+				}
+				for (size_t Index = Loops.size(); Index-- > 0;)
+				{
+					if (Index == 0 && Loops[Index].first == Current)
+					{
+						continue;
+					}
+					const uint32_t Id = Archive->SetEntryStart(Use.first, WithHcaLoop(Header, Loops[Index].first), Header.Bytes.size(), Index > 0);
+					for (const size_t Row : Loops[Index].second)
+					{
+						Waveforms->SetUnsigned(Row, IdColumn, Id);
+					}
+					(bStreaming ? bStreamAwbModified : bMemoryAwbModified) = true;
+					HeaderTable->MarkDirty();
+				}
+			}
+		}
+	}
+
 	void AcbDocument::Save(const AcbSaveOptions& Options)
 	{
 		if (Options.AcbPath.empty())
 		{
 			throw AcbError("No output path for the ACB");
 		}
+		WriteAudioLoops();
 		if (StreamAwbArchive && bStreamAwbModified && Options.AwbPath.empty())
 		{
 			throw AcbError("The streaming AWB changed -- choose where to save it, or merge it into the ACB");

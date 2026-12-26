@@ -32,6 +32,8 @@ public:
 private:
 	void Refresh();
 	void QueueRefresh();
+	void OnChunksChanged();
+	void OnObjectChanged(UObject* Object, struct FPropertyChangedEvent& Event);
 	void OnAssetChanged(const struct FAssetData& Asset);
 	void OnAssetRenamed(const struct FAssetData& Asset, const FString& OldPath);
 	void ApplyFilter();

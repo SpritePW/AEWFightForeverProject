@@ -1267,7 +1267,7 @@ FString UAEWArenaTools::CreateArenaFromTemplate(const FString& TemplateMap, cons
 			}
 		}
 		TArray<FString> PackagingLog;
-		const int32 LabelChunk = ChunkId > 0 ? ChunkId : AEWPackaging::ChunkForLabel(DestDir + TEXT("/PAL_") + NewName);
+		const int32 LabelChunk = AEWPackaging::ResolveChunk(DestDir + TEXT("/PAL_") + NewName, ChunkId, &PackagingLog);
 		AEWPackaging::UpdateLabel(DestDir + TEXT("/PAL_") + NewName, LabelChunk, MapObjects, true, false, ToSave, &PackagingLog);
 		UE_LOG(LogAEWArena, Log, TEXT("label PAL_%s: chunk %d"), *NewName, LabelChunk);
 		for (const FString& Line : PackagingLog)

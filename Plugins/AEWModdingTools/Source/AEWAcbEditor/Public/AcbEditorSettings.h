@@ -24,7 +24,7 @@ struct FAcbCueTemplate
 	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "ACB category, e.g. EntranceMusic. Empty = the copied cue's."))
 	FString Category;
 
-	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "Cue to copy sound settings from."))
+	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "Game cue whose sound settings and table rows new cues get. Empty = found by name and category."))
 	FString Template;
 };
 

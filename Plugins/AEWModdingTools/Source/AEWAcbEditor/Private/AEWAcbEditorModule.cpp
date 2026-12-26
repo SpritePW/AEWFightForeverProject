@@ -18,6 +18,7 @@
 #include "Misc/Paths.h"
 #include "SoundAtomCueSheet.h"
 #include "ToolMenus.h"
+#include "AEWPackaging.h"
 #include "AEWTableUtils.h"
 #include "Widgets/Docking/SDockTab.h"
 #include "SAcbEditor.h"
@@ -44,6 +45,8 @@ public:
 		FAssetRegistryModule& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
 		AssetRemovedHandle = Registry.Get().OnAssetRemoved().AddRaw(this, &FAEWAcbEditorModule::OnAssetRemoved);
 
+		ChunksChangedHandle = AEWPackaging::OnChunksChanged().AddRaw(this, &FAEWAcbEditorModule::OnChunksChanged);
+
 		FAcbCueDirtyFilter::Get().Startup();
 
 		if (ISettingsModule* SettingsModule = FModuleManager::LoadModulePtr<ISettingsModule>("Settings"))
@@ -62,6 +65,7 @@ public:
 			SettingsModule->UnregisterSettings("Project", "Plugins", "AEWAcbEditor");
 		}
 		UPackage::PackageSavedEvent.Remove(PackageSavedHandle);
+		AEWPackaging::OnChunksChanged().Remove(ChunksChangedHandle);
 		FAcbCueDirtyFilter::Get().Shutdown();
 		if (FAssetRegistryModule* Registry = FModuleManager::GetModulePtr<FAssetRegistryModule>("AssetRegistry"))
 		{
@@ -150,6 +154,22 @@ private:
 		TGuardValue<bool> Guard(bSyncing, true);
 		TArray<FString> Log;
 		AcbImportBridge::SyncAwbPakRule(Name, Log);
+		for (const FString& Line : Log)
+		{
+			UE_LOG(LogAEWAcbEditor, Display, TEXT("%s"), *Line);
+		}
+	}
+
+	// A streamed .awb is packed with its cue sheet, so it moves along.
+	void OnChunksChanged()
+	{
+		if (IsRunningCommandlet() || bSyncing)
+		{
+			return;
+		}
+		TGuardValue<bool> Guard(bSyncing, true);
+		TArray<FString> Log;
+		AcbImportBridge::SyncAllAwbPakRules(Log);
 		for (const FString& Line : Log)
 		{
 			UE_LOG(LogAEWAcbEditor, Display, TEXT("%s"), *Line);
@@ -289,6 +309,7 @@ private:
 	}
 
 	TWeakPtr<SAcbEditor> Panel_;
+	FDelegateHandle ChunksChangedHandle;
 	FDelegateHandle PackageSavedHandle;
 	FDelegateHandle AssetRemovedHandle;
 	FDelegateHandle RescanTickerHandle;

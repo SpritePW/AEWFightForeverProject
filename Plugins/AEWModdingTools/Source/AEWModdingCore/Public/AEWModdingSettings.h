@@ -29,7 +29,7 @@ public:
 
 	virtual FName GetCategoryName() const override { return TEXT("Plugins"); }
 
-	UPROPERTY(EditAnywhere, config, Category = "Packaging", meta = (DisplayName = "First Chunk ID", ClampMin = "1", ToolTip = "New labels take the first free chunk ID from here."))
+	UPROPERTY(EditAnywhere, config, Category = "Packaging", meta = (DisplayName = "First Chunk ID", ClampMin = "12", ToolTip = "New labels take the first free chunk ID from here. 1 to 11 are reserved."))
 	int32 ChunkId = 14;
 
 	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (DisplayName = "Data Tables Label", ToolTip = "Label for every packaged table and the arena enum."))

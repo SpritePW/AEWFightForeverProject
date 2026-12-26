@@ -188,6 +188,99 @@ bool FAcbEditorSession::FindTemplateCue(const FString& Name, const AcbCore::AcbD
 	return false;
 }
 
+FString FAcbEditorSession::CueNameFor(const FString& Pattern, const FString& AudioFile)
+{
+	FString Name = Pattern.TrimStartAndEnd();
+	if (!AudioFile.IsEmpty() && (Name.IsEmpty() || Name.EndsWith(TEXT("_"))))
+	{
+		Name += FromUtf8(AcbCore::AcbDocument::SanitizeCueName(ToUtf8(FPaths::GetBaseFilename(AudioFile))));
+	}
+	return Name;
+}
+
+FString FAcbEditorSession::FindGameCueNamedIn(const FString& Name) const
+{
+	const AcbCore::AcbDocument* Game = Template ? Template.get() : Document.get();
+	for (FString Part = Name; Game && !Part.IsEmpty(); )
+	{
+		if (const std::optional<size_t> Found = Game->FindCueByName(ToUtf8(Part)))
+		{
+			return FromUtf8(Game->CueName(*Found));
+		}
+		int32 Cut = INDEX_NONE;
+		Part = Part.FindLastChar(TEXT('_'), Cut) ? Part.Left(Cut) : FString();
+	}
+	return FString();
+}
+
+FString FAcbEditorSession::FindGameCueFor(const FString& Name, const FAcbCueTemplate& Cue, const TArray<FAcbCuePreset>& Presets, bool bMatchWholeName, bool& bOutByName) const
+{
+	bOutByName = true;
+	const AcbCore::AcbDocument* Game = Template ? Template.get() : Document.get();
+	if (!Game)
+	{
+		return FString();
+	}
+	const auto Has = [Game](const FString& Wanted) { return !Wanted.IsEmpty() && Game->FindCueByName(ToUtf8(Wanted)).has_value(); };
+	const FString Same = bMatchWholeName ? FindGameCueNamedIn(Name) : FString();
+	if (!Same.IsEmpty())
+	{
+		return Same;
+	}
+	if (Has(Cue.Template.TrimStartAndEnd()))
+	{
+		return Cue.Template.TrimStartAndEnd();
+	}
+	const FAcbCueTemplate* ByStart = nullptr;
+	const FAcbCueTemplate* ByCategory = nullptr;
+	for (const FAcbCuePreset& Preset : Presets)
+	{
+		for (const FAcbCueTemplate& Known : Preset.Cues)
+		{
+			const bool bCategory = Known.Category.Equals(Cue.Category, ESearchCase::IgnoreCase);
+			if (!Has(Known.Template) || (!Cue.Category.IsEmpty() && !bCategory))
+			{
+				continue;
+			}
+			const FString Start = Known.Pattern.Replace(TEXT("{name}"), TEXT(""), ESearchCase::IgnoreCase);
+			if (!Start.IsEmpty() && Name.StartsWith(Start, ESearchCase::IgnoreCase) && (!ByStart || Start.Len() > ByStart->Pattern.Len()))
+			{
+				ByStart = &Known;
+			}
+			if (bCategory && !ByCategory)
+			{
+				ByCategory = &Known;
+			}
+		}
+	}
+	if (ByStart)
+	{
+		return ByStart->Template;
+	}
+	bOutByName = false;
+	if (Cue.Category.IsEmpty())
+	{
+		return FString();
+	}
+	if (ByCategory)
+	{
+		return ByCategory->Template;
+	}
+	for (size_t Index = 0; Index < Game->CueCount(); ++Index)
+	{
+		TArray<FString> Labels;
+		for (const std::string& Label : Game->CueCategories(Index))
+		{
+			Labels.Add(FromUtf8(Label));
+		}
+		if (Cue.Category.Equals(FString::Join(Labels, TEXT(" + ")), ESearchCase::IgnoreCase))
+		{
+			return FromUtf8(Game->CueName(Index));
+		}
+	}
+	return FString();
+}
+
 FString FAcbEditorSession::GetBaseSheetName() const
 {
 	const FString Name = Template ? FromUtf8(Template->CueSheetName()) : FString();
@@ -564,7 +657,7 @@ bool FAcbEditorSession::AddTrack(const FString& AudioFile, const TArray<FAcbCueT
 	const FString CommonName = TemplateCue.TrimStartAndEnd();
 	if (!CommonName.IsEmpty() && !FindTemplateCue(CommonName, CommonDocument, CommonIndex))
 	{
-		OutMessage = FString::Printf(TEXT("No cue named '%s' (Copy from)."), *CommonName);
+		OutMessage = FString::Printf(TEXT("No cue named '%s' to copy settings from."), *CommonName);
 		return false;
 	}
 
@@ -573,11 +666,7 @@ bool FAcbEditorSession::AddTrack(const FString& AudioFile, const TArray<FAcbCueT
 	TArray<FString> Notes;
 	for (const FAcbCueTemplate& Cue : Cues)
 	{
-		FString Name = Cue.Pattern.TrimStartAndEnd();
-		if (Name.IsEmpty() || Name.EndsWith(TEXT("_")))
-		{
-			Name += FromUtf8(AcbCore::AcbDocument::SanitizeCueName(ToUtf8(FPaths::GetBaseFilename(AudioFile))));
-		}
+		const FString Name = CueNameFor(Cue.Pattern, AudioFile);
 		if (Name.IsEmpty())
 		{
 			OutMessage = TEXT("A cue row has no name.");
@@ -617,7 +706,7 @@ bool FAcbEditorSession::AddTrack(const FString& AudioFile, const TArray<FAcbCueT
 			else
 			{
 				Notes.Add(FString::Printf(TEXT("%s: no cue '%s' to copy settings from, used %s"), *Name, *Cue.Template,
-					CommonIndex != INDEX_NONE ? TEXT("'Copy from'") : TEXT("the ACB's defaults")));
+					CommonIndex != INDEX_NONE ? *CommonName : TEXT("the ACB's defaults")));
 			}
 		}
 		Spec.TemplateDocument = From ? From : Template.get();

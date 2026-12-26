@@ -11,6 +11,9 @@ namespace AEWDummies
 
 	AEWMODDINGCORE_API bool IsDummy(const FString& PackageName);
 
+	// Adds a dummy that another tool made to the list.
+	AEWMODDINGCORE_API void Register(const FString& PackageName);
+
 	// Dummies that would be packaged with the current cook settings, because a labelled asset is in the same folder.
 	AEWMODDINGCORE_API void FindCookable(TArray<FString>& Out);
 }

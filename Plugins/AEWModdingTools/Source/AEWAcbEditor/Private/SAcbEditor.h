@@ -117,13 +117,44 @@ private:
 	TArray<FAcbCuePreset> VisiblePresets;
 
 	FString NewAudioFile;
-	FString TemplateCueName;
+	struct FGameCue
+	{
+		FString Name;
+		bool bByName = false;
+		bool operator==(const FGameCue& Other) const { return Name == Other.Name && bByName == Other.bByName; }
+	};
+	TArray<FGameCue> GameCues;		// what each cue row gets its settings from
 	TArray<TSharedPtr<FAcbCueTemplate>> CueTemplates;
 	TSharedPtr<SVerticalBox> CueRowsBox;
 	TSharedPtr<STextComboBox> PresetCombo;
 	int32 CurrentPreset = 0;
 	bool bRefreshingPresets = false;
 	bool bLoopNewTrack = true;
+
+	// The song of the selected cue, as the jukebox shows it.
+	enum class EJukebox : uint8 { None, NotListed, Planned, Listed, GameRow };
+	struct FJukebox
+	{
+		EJukebox Kind = EJukebox::None;
+		FString Cue;
+		int32 Planned = INDEX_NONE;		// in PendingRows
+		FName Row;						// in the tables
+		TMap<FName, FString> Values;
+		TMap<FName, FString> Automatic;
+	};
+	FJukebox Jukebox;
+	TArray<TSharedPtr<FString>> JukeboxGroups;
+	TSharedPtr<STextComboBox> JukeboxGroupCombo;
+	TSharedPtr<class FAssetThumbnailPool> ThumbnailPool;
+
+	bool IsMusic() const;
+	void LoadJukebox(const FString& Cue);
+	void SetJukebox(FName Field, const FString& Value);
+	void LabelJukeboxPictures(TArray<class UPackage*>& ToSave);
+	bool CanEditJukebox() const { return Jukebox.Kind == EJukebox::Planned || Jukebox.Kind == EJukebox::Listed; }
+	FText GetJukeboxText() const;
+	TSharedRef<SWidget> MakeJukeboxText(FName Field);
+	TSharedRef<SWidget> MakeJukeboxSection();
 
 	TMap<FString, FString> RenamedCues;
 	TArray<FString> DeletedCues;
@@ -132,7 +163,9 @@ private:
 	TSharedPtr<SVerticalBox> TableRowsBox;
 	void FindTableRows();
 	void RebuildTableRows();
-	TArray<FString> GetTemplateCueNames() const;
+	TArray<FGameCue> FindGameCues() const;
+	void UpdateGameCues();
+	FText GetGameCuesText() const;
 	void NoteRename(const FString& OldName, const FString& NewName);
 	void NoteDelete(const FString& Name);
 	void ClearPending();
@@ -175,5 +208,6 @@ private:
 
 	uint64 CachedEstimate = 0;
 	FString ImportFolder;
+	int32 ChunkId = 0;		// of the sheet's label, 0 = automatic
 	FString LogText;
 };

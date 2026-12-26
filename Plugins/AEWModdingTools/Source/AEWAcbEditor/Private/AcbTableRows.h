@@ -5,6 +5,7 @@
 
 class UPackage;
 class UDataTable;
+struct FAcbRowTable;
 
 namespace AcbTableRows
 {
@@ -56,6 +57,24 @@ namespace AcbTableRows
 	void RefreshComposites(const TArray<UPackage*>& Changed);
 
 	void GetSourceTables(const UDataTable* Table, TArray<const UDataTable*>& OutTables);
+
+	// The jukebox list among the cue tables, null when it isn't set.
+	const FAcbRowTable* MusicTable();
+
+	FName FindRowOfCue(const UDataTable* Table, const FString& Cue);
+
+	FString GetField(const UDataTable* Table, FName Row, FName Field);
+
+	// What the planned row gets in this field when the user leaves it empty.
+	FString GetAutomaticField(const FPlannedRow& Row, FName Field);
+
+	TArray<FString> GetEnumOptions(const UDataTable* Table, FName Field);
+
+	// Changes a row of the entry's New Table. A new song title goes to its unlock item too.
+	bool SetField(const FAcbRowTable& Entry, FName Row, FName Field, const FString& Value, TArray<UPackage*>& ToSave, TArray<FString>& OutLog);
+
+	// Own pictures (not the game's) that rows with these cues use.
+	void CollectOwnAssets(const FAcbRowTable& Entry, const TSet<FString>& Cues, FName Field, TArray<UObject*>& Out);
 
 	FString MatchCase(const FString& Original, const FString& Replacement);
 

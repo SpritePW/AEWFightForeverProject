@@ -21,6 +21,14 @@ public class AEWEditPartMaker : ModuleRules
 			"AssetRegistry",
 			"Projects",
 			"Settings",
+			"DesktopPlatform",
+			"MeshBuilder",
+			"TargetPlatform",
+			"PhysicsCore",
+			"RenderCore",
+			"RHI",
+			"ClothingSystemRuntimeInterface",
+			"ClothingSystemRuntimeCommon",
 			"AEWModdingCore"
 		});
 	}

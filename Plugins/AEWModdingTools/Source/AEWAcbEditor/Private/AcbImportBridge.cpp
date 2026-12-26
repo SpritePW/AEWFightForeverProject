@@ -389,7 +389,7 @@ bool AcbImportBridge::Import(const FRequest& Request, TArray<FString>& OutLog, F
 	}
 
 	int32 LabelChunk = 0;
-	const int32 SheetChunk = AEWPackaging::ChunkForLabel(Request.PackagePath / (TEXT("PAL_") + SheetName));
+	const int32 SheetChunk = AEWPackaging::ResolveChunk(Request.PackagePath / (TEXT("PAL_") + SheetName), Request.ChunkId, &OutLog);
 	if (AEWPackaging::UpdateLabel(Request.PackagePath / (TEXT("PAL_") + SheetName), SheetChunk, LabelAssets, false, false, ToSave, &OutLog))
 	{
 		LabelChunk = SheetChunk;

@@ -704,7 +704,7 @@ bool EntranceMaker::MakeEntrance(const FEntranceMakerTables& Tables, const FEntr
 	TArray<UPackage*> Packages = { Anim->GetOutermost(), Montage->GetOutermost(), Sequence->GetOutermost(),
 		Tables.Entrance->GetOutermost(), Tables.Unlock->GetOutermost() };
 	const FString LabelPackage = Folder / (TEXT("PAL_") + Base);
-	const int32 Chunk = AEWPackaging::ChunkForLabel(LabelPackage);
+	const int32 Chunk = AEWPackaging::ResolveChunk(LabelPackage, R.ChunkID, &Log);
 	AEWPackaging::UpdateLabel(LabelPackage, Chunk, { Anim, Montage, Sequence }, true, true, Packages, &Log);
 	AEWOwnership::SetOwner(Tables.Entrance, EntranceRowName, LabelPackage, false);
 	AEWOwnership::SetOwner(Tables.Unlock, UnlockRowName, LabelPackage, true);

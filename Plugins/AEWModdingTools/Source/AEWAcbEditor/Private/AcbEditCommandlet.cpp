@@ -193,6 +193,7 @@ int32 UAcbEditCommandlet::Main(const FString& Params)
 			return 1;
 		}
 		Request.PackagePath = CueSheetFolder;
+		FParse::Value(*Params, TEXT("Chunk="), Request.ChunkId);
 		Request.bHasStreamingAwb = !Result.AwbPath.IsEmpty();
 		Request.AwbDirectory = Settings->AwbDirectory;
 		Request.bStageAwbForPackaging = Settings->bAddAwbFolderToPackaging;

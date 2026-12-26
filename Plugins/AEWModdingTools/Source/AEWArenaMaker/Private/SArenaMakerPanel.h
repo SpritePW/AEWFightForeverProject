@@ -54,7 +54,7 @@ private:
 	FString DisplayName;
 	FString ParentFolder;
 	int32 ArenaId = 0;
-	int32 ChunkId = 100;
+	int32 ChunkId = 0;		// 0 = automatic
 	bool bCreateLabel = true;
 	bool bRegister = true;
 

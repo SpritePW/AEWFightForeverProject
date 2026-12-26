@@ -12,9 +12,13 @@
 #include "Engine/SkeletalMesh.h"
 #include "Animation/Skeleton.h"
 #include "FileHelpers.h"
+#include "HAL/FileManager.h"
+#include "ObjectTools.h"
+#include "Engine/PrimaryAssetLabel.h"
 #include "Misc/OutputDeviceNull.h"
 #include "Misc/PackageName.h"
 #include "ScopedTransaction.h"
+#include "Misc/ScopedSlowTask.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 #include <initializer_list>
@@ -86,6 +90,58 @@ namespace
 		return AEWTables::UnlockRowName(UnlockID);
 	}
 
+	// The combined tables keep a copy of the rows of their parents, which doesn't follow changes made here.
+	// They are built again on every load, so there is nothing to save.
+	void RefreshCombinedTables(const FEditPartMakerTables& Tables)
+	{
+		for (UDataTable* Table : { Tables.PartsList, Tables.BaseUnlock })
+		{
+			if (Table)
+			{
+				UPackage* Package = Table->GetOutermost();
+				const bool bWasDirty = Package->IsDirty();
+				AEWTables::RefreshComposite(Table);
+				Package->SetDirtyFlag(bWasDirty);
+			}
+		}
+	}
+
+	// "Name" of a category struct: (Name="WrestlerBody")
+	FString CategoryName(const FString& Text)
+	{
+		FString Name;
+		FString Rest;
+		return Text.Split(TEXT("Name=\""), nullptr, &Rest) && Rest.Split(TEXT("\""), &Name, nullptr) ? Name : FString();
+	}
+
+	FString ObjectPathOf(FString Text)
+	{
+		Text.ReplaceInline(TEXT("\""), TEXT(""));
+		Text = FPackageName::ExportTextPathToObjectPath(Text);
+		return Text == TEXT("None") ? FString() : Text;
+	}
+
+	// The label the part is packaged with. Parts of the Essential Mods have one of their own.
+	FString FindLabel(const FEditPartMakerTables& Tables, FName Row, const FString& PartPackage)
+	{
+		const FString Owner = AEWOwnership::GetSetOwner(Tables.Parts->GetPathName(), Row);
+		if (!Owner.IsEmpty() && FPackageName::DoesPackageExist(Owner))
+		{
+			return Owner;
+		}
+		const FString Folder = FPackageName::GetLongPackagePath(PartPackage);
+		TArray<FAssetData> InFolder;
+		FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get().GetAssetsByPath(FName(*Folder), InFolder);
+		for (const FAssetData& Asset : InFolder)
+		{
+			if (Asset.AssetClass == UPrimaryAssetLabel::StaticClass()->GetFName() && AEWPackaging::IsEssentialLabel(Asset.PackageName.ToString()))
+			{
+				return Asset.PackageName.ToString();
+			}
+		}
+		return Folder / (TEXT("PAL_") + FPackageName::GetShortName(PartPackage));
+	}
+
 	UClass* FindWAClass()
 	{
 		UClass* Class = LoadObject<UClass>(nullptr, TEXT("/Script/Creation.EditWrestlerPartsAsset"), nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -95,6 +151,13 @@ namespace
 		}
 		return Class;
 	}
+}
+
+bool FPartRequest::SameAs(const FPartRequest& Other) const
+{
+	return Mesh == Other.Mesh && RowName == Other.RowName && Label.Equals(Other.Label, ESearchCase::CaseSensitive) && Slot == Other.Slot && Gender == Other.Gender
+		&& FaceType == Other.FaceType && Attire == Other.Attire && WACategory == Other.WACategory && CompatibleCategory == Other.CompatibleCategory
+		&& ThumbnailPath == Other.ThumbnailPath && WAName == Other.WAName && PartsID == Other.PartsID && UnlockID == Other.UnlockID && ChunkID == Other.ChunkID;
 }
 
 FEditPartMakerTables EditPartMaker::LoadTables(TArray<FString>& OutErrors)
@@ -123,6 +186,7 @@ FEditPartMakerTables EditPartMaker::LoadTables(TArray<FString>& OutErrors)
 	Check(Tables.Unlock, Settings->UnlockTable, TEXT("Unlock table"));
 	Check(Tables.BaseUnlock, Settings->BaseUnlockTable, TEXT("Base unlock table"));
 	Check(Tables.Category, Settings->CategoryTable, TEXT("Category table"));
+	RefreshCombinedTables(Tables);
 	return Tables;
 }
 
@@ -329,7 +393,7 @@ void EditPartMaker::Validate(const FEditPartMakerTables& Tables, const FPartRequ
 	}
 
 	const FString WAPackage = MeshFolder(Mesh) / R.WAName;
-	if (Mesh && !R.WAName.IsEmpty() && FPackageName::DoesPackageExist(WAPackage))
+	if (Mesh && !R.WAName.IsEmpty() && !(R.bOverwrite && bInParts) && FPackageName::DoesPackageExist(WAPackage))
 		Warnings.Add(FString::Printf(TEXT("%s exists; its SkeletalMesh and Category will be updated."), *WAPackage));
 }
 
@@ -356,7 +420,11 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 
 	const UScriptStruct* PartsStruct = Tables.Parts->GetRowStruct();
 	const UScriptStruct* UnlockStruct = Tables.Unlock->GetRowStruct();
-	const FString WAPackageName = MeshFolder(Mesh) / R.WAName;
+	// A part that exists keeps its asset and label, also when its mesh is in another folder.
+	const FString OldPackage = R.bOverwrite ? GetPartPackage(Tables, FName(*R.RowName)) : FString();
+	const bool bKeepAsset = !OldPackage.IsEmpty() && FPackageName::GetShortName(OldPackage) == R.WAName && FPackageName::DoesPackageExist(OldPackage);
+	const FString WAPackageName = bKeepAsset ? OldPackage : MeshFolder(Mesh) / R.WAName;
+	int64 OldUnlockID = 0;
 	const FString WAObjectPath = WAPackageName + TEXT(".") + R.WAName;
 	const FString Thumb = R.ThumbnailPath.IsEmpty() ? FString(TEXT("None")) : R.ThumbnailPath;
 
@@ -369,6 +437,7 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 		if (const uint8* Existing = Tables.Parts->FindRowUnchecked(FName(*R.RowName)))
 		{
 			PartsStruct->CopyScriptStruct(PartsRow.Memory, Existing);
+			GetInt(PartsStruct, Existing, TEXT("UnlockItemId"), OldUnlockID);
 		}
 	}
 	const FFieldValue PartsValues[] = {
@@ -389,8 +458,8 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 	}
 
 	FRowBuffer UnlockRow(UnlockStruct);
-	const uint8* Template = nullptr;
-	if (Tables.BaseUnlock && Tables.BaseUnlock->GetRowStruct() == UnlockStruct)
+	const uint8* Template = OldUnlockID > 0 ? Tables.Unlock->FindRowUnchecked(UnlockRowName(static_cast<int32>(OldUnlockID))) : nullptr;
+	if (!Template && Tables.BaseUnlock && Tables.BaseUnlock->GetRowStruct() == UnlockStruct)
 	{
 		Template = Tables.BaseUnlock->FindRowUnchecked(Settings->UnlockTemplateRow);
 	}
@@ -463,15 +532,38 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 	Log.Add(FString::Printf(TEXT("%s: row %s (PartsID %d, unlock %d, %s, %s, %s)"),
 		*Tables.Parts->GetName(), *R.RowName, R.PartsID, R.UnlockID, *R.Slot, *R.Gender, *R.FaceType));
 
+	if (OldUnlockID > 0 && OldUnlockID != R.UnlockID)
+	{
+		bool bUsed = false;
+		ForEachRow({ Tables.Parts }, [&bUsed, OldUnlockID](const UDataTable*, FName, const uint8* Row, const UScriptStruct* Struct)
+		{
+			int64 Value = 0;
+			bUsed |= GetInt(Struct, Row, TEXT("UnlockItemId"), Value) && Value == OldUnlockID;
+		});
+		const FName OldRow = UnlockRowName(static_cast<int32>(OldUnlockID));
+		if (!bUsed && Tables.Unlock->GetRowMap().Contains(OldRow) && FDataTableEditorUtils::RemoveRow(Tables.Unlock, OldRow))
+		{
+			AEWOwnership::ClearOwner(Tables.Unlock->GetPathName(), OldRow, false);
+			Log.Add(FString::Printf(TEXT("%s: removed row %s, the old unlock ID"), *Tables.Unlock->GetName(), *OldRow.ToString()));
+		}
+	}
 	ReplaceRow(Tables.Unlock, UnlockRowName(R.UnlockID), UnlockRow);
 	Log.Add(FString::Printf(TEXT("%s: row %s (default unlocked)"), *Tables.Unlock->GetName(), *UnlockRowName(R.UnlockID).ToString()));
+	RefreshCombinedTables(Tables);
 
 	TArray<UPackage*> Packages = { WA->GetOutermost(), Tables.Parts->GetOutermost(), Tables.Unlock->GetOutermost() };
 	int32 PartChunk = 0;
 	{
-		const FString LabelPackage = MeshFolder(Mesh) / (TEXT("PAL_") + R.WAName);
-		PartChunk = AEWPackaging::ChunkForLabel(LabelPackage);
-		AEWPackaging::UpdateLabel(LabelPackage, PartChunk, { WA, Mesh }, true, true, Packages, &Log);
+		const FString LabelPackage = bKeepAsset ? FindLabel(Tables, FName(*R.RowName), WAPackageName) : MeshFolder(Mesh) / (TEXT("PAL_") + R.WAName);
+		PartChunk = AEWPackaging::ResolveChunk(LabelPackage, R.ChunkID, &Log);
+		if (AEWPackaging::IsEssentialLabel(LabelPackage))
+		{
+			Log.Add(FString::Printf(TEXT("part of %s: package the default Essentials to get the change into the game."), *AEWPackaging::EssentialsPak()));
+		}
+		else
+		{
+			AEWPackaging::UpdateLabel(LabelPackage, PartChunk, { WA, Mesh }, true, true, Packages, &Log);
+		}
 		AEWOwnership::SetOwner(Tables.Parts, FName(*R.RowName), LabelPackage, false);
 		AEWOwnership::SetOwner(Tables.Unlock, UnlockRowName(R.UnlockID), LabelPackage, true);
 		Log.Add(FString::Printf(TEXT("rows %s and %s owned by %s"), *R.RowName, *UnlockRowName(R.UnlockID).ToString(), *AEWOwnership::ModName(LabelPackage)));
@@ -484,7 +576,258 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 		Log.Add(FString::Printf(TEXT("saved %d package(s): WA, tables%s"), Packages.Num(), TEXT(", labels")));
 	}
 
-	Log.Add(FString::Printf(TEXT("%s goes in chunk %d; tables in the table chunks."), *MeshFolder(Mesh), PartChunk));
+	Log.Add(FString::Printf(TEXT("%s goes in chunk %d; tables in the table chunks."), *FPackageName::GetLongPackagePath(WAPackageName), PartChunk));
+	return true;
+}
+
+FString EditPartMaker::GetPartPackage(const FEditPartMakerTables& Tables, FName Row)
+{
+	const uint8* Data = Tables.Parts ? Tables.Parts->FindRowUnchecked(Row) : nullptr;
+	if (!Data)
+	{
+		return FString();
+	}
+	FString Path = GetAsText(Tables.Parts->GetRowStruct(), Data, TEXT("Asset"));
+	Path.ReplaceInline(TEXT("\""), TEXT(""));
+	const FString Package = FPackageName::ObjectPathToPackageName(Path);
+	return Package.StartsWith(TEXT("/Game/")) ? Package : FString();
+}
+
+FString EditPartMaker::LabelFor(const FEditPartMakerTables& Tables, const FPartRequest& R)
+{
+	const FString Package = GetPartPackage(Tables, FName(*R.RowName));
+	if (!Package.IsEmpty() && FPackageName::GetShortName(Package) == R.WAName)
+	{
+		return FindLabel(Tables, FName(*R.RowName), Package);
+	}
+	return R.Mesh.IsValid() && !R.WAName.IsEmpty() ? MeshFolder(R.Mesh.Get()) / (TEXT("PAL_") + R.WAName) : FString();
+}
+
+bool EditPartMaker::ReadPart(const FEditPartMakerTables& Tables, FName Row, FPartRequest& R, TArray<FString>& Log)
+{
+	const uint8* Data = Tables.IsUsable() ? Tables.Parts->FindRowUnchecked(Row) : nullptr;
+	if (!Data)
+	{
+		return false;
+	}
+	const UScriptStruct* Struct = Tables.Parts->GetRowStruct();
+	const auto Number = [Struct, Data](const TCHAR* Field)
+	{
+		int64 Value = 0;
+		GetInt(Struct, Data, Field, Value);
+		return static_cast<int32>(Value);
+	};
+	R = FPartRequest();
+	R.bOverwrite = true;
+	R.RowName = Row.ToString();
+	R.PartsID = Number(TEXT("PartsID"));
+	R.UnlockID = Number(TEXT("UnlockItemId"));
+	if (const FTextProperty* Label = CastField<FTextProperty>(FindField(Struct, TEXT("Label"))))
+	{
+		R.Label = Label->GetPropertyValue_InContainer(Data).ToString();
+	}
+	R.Slot = ShortEnum(GetAsText(Struct, Data, TEXT("EditSlot")));
+	R.Attire = ShortEnum(GetAsText(Struct, Data, TEXT("AttireTypeCondition")));
+	R.Gender = ShortEnum(GetAsText(Struct, Data, TEXT("GenderCondition")));
+	R.FaceType = ShortEnum(GetAsText(Struct, Data, TEXT("FaceTypeCondition")));
+	R.ThumbnailPath = ObjectPathOf(GetAsText(Struct, Data, TEXT("ThumbnailTexture")));
+	const FString Compatible = CategoryName(GetAsText(Struct, Data, TEXT("CommpatiablePartsCategory")));
+	R.CompatibleCategory = Compatible.IsEmpty() ? FString(TEXT("---")) : Compatible;
+	R.WACategory = TEXT("None");
+
+	const FString Package = GetPartPackage(Tables, Row);
+	R.WAName = Package.IsEmpty() ? TEXT("WA_") + R.RowName : FPackageName::GetShortName(Package);
+	UObject* WA = !Package.IsEmpty() && FPackageName::DoesPackageExist(Package) ? LoadObject<UObject>(nullptr, *(Package + TEXT(".") + R.WAName)) : nullptr;
+	if (!WA)
+	{
+		Log.Add(FString::Printf(TEXT("warning: the parts asset of %s is missing. Pick a skeletal mesh and save to make a new one."), *R.RowName));
+		return true;
+	}
+	const FString Category = CategoryName(GetAsText(WA->GetClass(), WA, TEXT("Category")));
+	if (!Category.IsEmpty())
+	{
+		R.WACategory = Category;
+	}
+	const FString MeshPath = ObjectPathOf(GetAsText(WA->GetClass(), WA, TEXT("SkeletalMesh")));
+	if (!MeshPath.IsEmpty())
+	{
+		R.Mesh = LoadObject<USkeletalMesh>(nullptr, *MeshPath);
+	}
+	if (!R.Mesh.IsValid())
+	{
+		Log.Add(FString::Printf(TEXT("warning: %s has no skeletal mesh. Pick one before you save."), *R.WAName));
+	}
+	return true;
+}
+
+void EditPartMaker::PlanDelete(const FEditPartMakerTables& Tables, const TArray<FName>& Rows, FPartDeletePlan& Plan)
+{
+	if (!Tables.IsUsable())
+	{
+		return;
+	}
+	IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
+	const FString ImportRoot = GetDefault<UEditPartMakerSettings>()->ImportFolder.Path + TEXT("/");
+	const UScriptStruct* Struct = Tables.Parts->GetRowStruct();
+
+	// Folders and unlock items that other parts still need.
+	TSet<FString> UsedFolders;
+	TSet<int64> UsedUnlocks;
+	for (const TPair<FName, uint8*>& Pair : Tables.Parts->GetRowMap())
+	{
+		if (!Rows.Contains(Pair.Key))
+		{
+			UsedFolders.Add(FPackageName::GetLongPackagePath(GetPartPackage(Tables, Pair.Key)));
+			int64 Unlock = 0;
+			if (GetInt(Struct, Pair.Value, TEXT("UnlockItemId"), Unlock)) UsedUnlocks.Add(Unlock);
+		}
+	}
+
+	for (const FName& Row : Rows)
+	{
+		const uint8* Data = Tables.Parts->FindRowUnchecked(Row);
+		if (!Data)
+		{
+			continue;
+		}
+		const FString Package = GetPartPackage(Tables, Row);
+		const FString Folder = Package.IsEmpty() ? FString() : FPackageName::GetLongPackagePath(Package);
+		TArray<FAssetData> InFolder;
+		if (!Folder.IsEmpty())
+		{
+			Registry.GetAssetsByPath(FName(*Folder), InFolder, true);
+		}
+		const bool bEssential = AEWPackaging::IsEssentialLabel(AEWOwnership::GetSetOwner(Tables.Parts->GetPathName(), Row))
+			|| InFolder.ContainsByPredicate([](const FAssetData& Asset)
+			{
+				return Asset.AssetClass == UPrimaryAssetLabel::StaticClass()->GetFName() && AEWPackaging::IsEssentialLabel(Asset.PackageName.ToString());
+			});
+		if (bEssential)
+		{
+			Plan.Protected.Add(Row.ToString());
+			continue;
+		}
+
+		Plan.Rows.Add(Row);
+		int64 Unlock = 0;
+		if (GetInt(Struct, Data, TEXT("UnlockItemId"), Unlock) && !UsedUnlocks.Contains(Unlock))
+		{
+			const FName UnlockRow = UnlockRowName(static_cast<int32>(Unlock));
+			if (Tables.Unlock->GetRowMap().Contains(UnlockRow))
+			{
+				Plan.UnlockRows.AddUnique(UnlockRow);
+			}
+		}
+		if (Folder.IsEmpty())
+		{
+			continue;
+		}
+		const bool bShared = UsedFolders.Array().ContainsByPredicate([&Folder](const FString& Used)
+		{
+			return Used == Folder || Used.StartsWith(Folder + TEXT("/"));
+		});
+		if (Folder.StartsWith(ImportRoot) && !bShared)
+		{
+			Plan.Folders.AddUnique(Folder);
+			for (const FAssetData& Asset : InFolder)
+			{
+				Plan.Packages.AddUnique(Asset.PackageName.ToString());
+			}
+		}
+		else
+		{
+			const FString Label = Folder / (TEXT("PAL_") + FPackageName::GetShortName(Package));
+			for (const FString& Candidate : { Package, Label })
+			{
+				if (FPackageName::DoesPackageExist(Candidate))
+				{
+					Plan.Packages.AddUnique(Candidate);
+					Plan.Kept.AddUnique(Folder);
+				}
+			}
+		}
+	}
+}
+
+bool EditPartMaker::DeleteParts(const FEditPartMakerTables& Tables, const FPartDeletePlan& Plan, TArray<FString>& Log)
+{
+	if (!Tables.IsUsable() || Plan.Rows.Num() == 0)
+	{
+		return false;
+	}
+	FScopedSlowTask Progress(2.f, LOCTEXT("DeletingParts", "Deleting parts..."));
+	Progress.MakeDialog();
+	Progress.EnterProgressFrame(1.f);
+
+	// The assets first: when one can't be deleted, its row stays and it can be tried again.
+	IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
+	TArray<UObject*> Objects;
+	for (const FString& Package : Plan.Packages)
+	{
+		TArray<FAssetData> Assets;
+		Registry.GetAssetsByPackageName(FName(*Package), Assets);
+		for (const FAssetData& Asset : Assets)
+		{
+			if (UObject* Object = Asset.GetAsset())
+			{
+				Objects.AddUnique(Object);
+			}
+		}
+	}
+	if (Objects.Num() > 0)
+	{
+		const int32 Deleted = ObjectTools::ForceDeleteObjects(Objects, false);
+		Log.Add(FString::Printf(TEXT("deleted %d of %d assets"), Deleted, Objects.Num()));
+		if (Deleted < Objects.Num())
+		{
+			Log.Add(TEXT("ERROR: not every asset could be deleted, so the rows were kept. Close the editors that use them and try again."));
+			return false;
+		}
+	}
+	for (const FString& Folder : Plan.Folders)
+	{
+		FString Disk;
+		if (FPackageName::TryConvertLongPackageNameToFilename(Folder + TEXT("/"), Disk))
+		{
+			TArray<FString> Left;
+			IFileManager::Get().FindFilesRecursive(Left, *Disk, TEXT("*"), true, false);
+			if (Left.Num() == 0)
+			{
+				IFileManager::Get().DeleteDirectory(*Disk, false, true);
+				Registry.RemovePath(Folder);
+			}
+			else
+			{
+				Log.Add(FString::Printf(TEXT("warning: %d file(s) are left in %s"), Left.Num(), *Folder));
+			}
+		}
+	}
+
+	Progress.EnterProgressFrame(1.f);
+	auto Remove = [&Log](UDataTable* Table, const TArray<FName>& RowNames)
+	{
+		Table->Modify();
+		for (const FName& Row : RowNames)
+		{
+			if (Table->GetRowMap().Contains(Row) && FDataTableEditorUtils::RemoveRow(Table, Row))
+			{
+				Log.Add(FString::Printf(TEXT("%s: removed row %s"), *Table->GetName(), *Row.ToString()));
+			}
+			AEWOwnership::ClearOwner(Table->GetPathName(), Row, false);
+		}
+		Table->MarkPackageDirty();
+	};
+	Remove(Tables.Parts, Plan.Rows);
+	Remove(Tables.Unlock, Plan.UnlockRows);
+	RefreshCombinedTables(Tables);
+	AEWOwnership::Save();
+
+	TArray<UPackage*> Packages = { Tables.Parts->GetOutermost(), Tables.Unlock->GetOutermost() };
+	AEWPackaging::LabelSharedTables({ Tables.Parts, Tables.PartsList, Tables.Unlock, Tables.BaseUnlock }, Packages, &Log);
+	if (GetDefault<UEditPartMakerSettings>()->bSaveChangesAutomatically)
+	{
+		FEditorFileUtils::PromptForCheckoutAndSave(Packages, false, false);
+	}
 	return true;
 }
 

@@ -81,7 +81,6 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 {
 	const UAEWArenaMakerSettings* S = GetDefault<UAEWArenaMakerSettings>();
 	ParentFolder = S->DefaultParentFolder.Path;
-	ChunkId = AEWPackaging::NextFreeChunkId();
 
 	LogCapture = MakeShared<FArenaLogCapture>([this](const FString& Line) { LogText += Line + TEXT("\n"); });
 	GLog->AddOutputDevice(LogCapture.Get());
@@ -148,6 +147,13 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 			.IsChecked_Lambda([Flag]() { return *Flag ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 			.OnCheckStateChanged_Lambda([Flag](ECheckBoxState State) { *Flag = State == ECheckBoxState::Checked; });
 	};
+
+	TSharedRef<SWidget> Packaging = AEWToolUI::MakePackagingSection(&ChunkId, [this]()
+	{
+		const FString Folder = ParentFolder.TrimStartAndEnd();
+		return Name.TrimStartAndEnd().IsEmpty() || Folder.IsEmpty() ? FString() : Folder / MapName() / (TEXT("PAL_") + MapName());
+	});
+	Packaging->SetEnabled(TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return bCreateLabel; })));
 
 	TSharedRef<SWidget> Side = AEWToolUI::MakeSidePanel(
 		SNew(SVerticalBox)
@@ -219,21 +225,8 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					AEWToolUI::MakeRow(LOCTEXT("Label", "Asset label"),
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)[ Check(&bCreateLabel) ]
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 4, 0)[ SNew(STextBlock).Text(LOCTEXT("Chunk", "chunk")) ]
-						+ SHorizontalBox::Slot().FillWidth(1.f)
-						[
-							SNew(SNumericEntryBox<int32>)
-							.AllowSpin(false)
-							.MinValue(1).MaxValue(9999)
-							.IsEnabled_Lambda([this]() { return bCreateLabel; })
-							.Value_Lambda([this]() { return TOptional<int32>(ChunkId); })
-							.OnValueChanged_Lambda([this](int32 V) { ChunkId = FMath::Clamp(V, 1, 9999); })
-							.OnValueCommitted_Lambda([this](int32 V, ETextCommit::Type) { ChunkId = FMath::Clamp(V, 1, 9999); })
-						],
-						LOCTEXT("LabelTip", "Label the arena's maps in this chunk."))
+					AEWToolUI::MakeRow(LOCTEXT("Label", "Asset label"), Check(&bCreateLabel),
+						LOCTEXT("LabelTip", "Make a label, so the arena's maps are packaged."))
 				]
 				)
 		]
@@ -245,6 +238,11 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 				.Font(FCoreStyle::GetDefaultFontStyle("Mono", 9))
 				.Text(this, &SArenaMakerPanel::GetArenaListText),
 				true)
+		]
+
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
+		[
+			Packaging
 		]
 
 		+ SVerticalBox::Slot().AutoHeight()
@@ -387,7 +385,7 @@ void SArenaMakerPanel::Create()
 	AddLog(Result.IsEmpty() ? TEXT("Failed - see errors above.") : TEXT("Done: ") + Result);
 	if (!Result.IsEmpty())
 	{
-		ChunkId = AEWPackaging::NextFreeChunkId();
+		ChunkId = 0;
 	}
 	Refresh();
 }

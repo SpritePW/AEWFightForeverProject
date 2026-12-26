@@ -25,6 +25,42 @@ namespace AcbCore
 			}
 		}
 
+		class ReplacedStartStream final : public ReadStream
+		{
+		public:
+			ReplacedStartStream(std::vector<uint8_t> InStart, std::shared_ptr<ReadStream> InRest, uint64_t InOffset, uint64_t InSize)
+				: Start(std::move(InStart)), Rest(std::move(InRest)), RestOffset(InOffset), RestSize(InSize) {}
+
+			uint64_t Size() const override { return Start.size() + RestSize; }
+
+			void ReadAt(uint64_t Offset, void* Dest, size_t Count) override
+			{
+				uint8_t* Out = static_cast<uint8_t*>(Dest);
+				if (Offset + Count > Size())
+				{
+					throw AcbError("Read past the end of the audio");
+				}
+				if (Offset < Start.size())
+				{
+					const size_t Part = std::min(Count, size_t(Start.size() - Offset));
+					std::memcpy(Out, Start.data() + Offset, Part);
+					Out += Part;
+					Offset += Part;
+					Count -= Part;
+				}
+				if (Count > 0)
+				{
+					Rest->ReadAt(RestOffset + (Offset - Start.size()), Out, Count);
+				}
+			}
+
+		private:
+			std::vector<uint8_t> Start;
+			std::shared_ptr<ReadStream> Rest;
+			uint64_t RestOffset;
+			uint64_t RestSize;
+		};
+
 		uint64_t HeaderSize(size_t Count, size_t IdSize, size_t OffsetSize)
 		{
 			return 16 + uint64_t(Count) * IdSize + uint64_t(Count + 1) * OffsetSize;
@@ -152,6 +188,35 @@ namespace AcbCore
 			throw AcbError("No AWB entry with id " + std::to_string(Id));
 		}
 		Entries.erase(Entries.begin() + Index);
+	}
+
+	uint32_t Afs2Archive::SetEntryStart(uint32_t Id, const std::vector<uint8_t>& NewStart, uint64_t OldStartSize, bool bAsNewEntry)
+	{
+		const int Index = IndexOf(Id);
+		if (Index < 0)
+		{
+			throw AcbError("No AWB entry with id " + std::to_string(Id));
+		}
+		Afs2Entry Entry = Entries[size_t(Index)];
+		if (OldStartSize > Entry.Size)
+		{
+			throw AcbError("AWB entry " + std::to_string(Id) + " is too short");
+		}
+		Entry.Source = std::make_shared<ReplacedStartStream>(NewStart, Entry.Source, Entry.Offset + OldStartSize, Entry.Size - OldStartSize);
+		Entry.Offset = 0;
+		Entry.Size = Entry.Source->Size();
+		if (!bAsNewEntry)
+		{
+			Entries[size_t(Index)] = std::move(Entry);
+			return Id;
+		}
+		Entry.Id = NextId();
+		if (IdSize == 2 && Entry.Id > 0xFFFF)
+		{
+			throw AcbError("AWB entry id " + std::to_string(Entry.Id) + " does not fit in 16 bits");
+		}
+		Entries.push_back(Entry);
+		return Entry.Id;
 	}
 
 	uint8_t Afs2Archive::EffectiveOffsetSize() const
