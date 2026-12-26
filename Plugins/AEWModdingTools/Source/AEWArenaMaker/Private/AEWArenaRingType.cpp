@@ -3731,6 +3731,8 @@ namespace
 		}
 	}
 
+	TSet<TWeakObjectPtr<AActor>> RsSquareMatHidden;
+
 	bool RsPreviewRingAsInGame(AActor* Ring)
 	{
 		if (RsOctagonPreview(Ring))
@@ -3775,7 +3777,14 @@ namespace
 			}
 			if (Name.StartsWith(TEXT("BP_Ring_Mat")))
 			{
-				RsSetActorTreeVisible(ChildActor, !bMatReplaced, 0);
+				const bool bPreviewOnly = bMatReplaced && !bShaped;
+				RsSetActorTreeVisible(ChildActor, !bMatReplaced || bPreviewOnly, 0);
+				RsSquareMatHidden.Remove(ChildActor);
+				if (bPreviewOnly)
+				{
+					RsSquareMatHidden.Add(ChildActor);
+				}
+				ChildActor->SetIsTemporarilyHiddenInEditor(bPreviewOnly || Ring->IsTemporarilyHiddenInEditor());
 			}
 			else if (Name.StartsWith(TEXT("Corner_Joint")))
 			{
@@ -4347,9 +4356,10 @@ namespace
 		{
 			return;
 		}
-		if (Actor->IsTemporarilyHiddenInEditor() != bHidden)
+		const bool bHide = bHidden || RsSquareMatHidden.Contains(Actor);
+		if (Actor->IsTemporarilyHiddenInEditor() != bHide)
 		{
-			Actor->SetIsTemporarilyHiddenInEditor(bHidden);
+			Actor->SetIsTemporarilyHiddenInEditor(bHide);
 		}
 		TInlineComponentArray<UChildActorComponent*> Children(Actor);
 		for (UChildActorComponent* Child : Children)
