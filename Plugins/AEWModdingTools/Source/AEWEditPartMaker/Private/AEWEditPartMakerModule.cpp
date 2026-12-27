@@ -8,6 +8,8 @@
 #include "EditPartMakerCore.h"
 #include "SEditPartMaker.h"
 #include "OldModImporter.h"
+#include "CustomModel.h"
+#include "ModelCloth.h"
 #include "AEWTableUtils.h"
 #include "AssetRegistryModule.h"
 
@@ -30,6 +32,7 @@ public:
 
 		if (!IsRunningCommandlet())
 		{
+			ModelCloth::Startup();
 			IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
 			if (Registry.IsLoadingAssets())
 			{
@@ -44,6 +47,7 @@ public:
 
 	virtual void ShutdownModule() override
 	{
+		ModelCloth::Shutdown();
 		RemoveFilesLoaded();
 		UToolMenus::UnRegisterStartupCallback(this);
 		UToolMenus::UnregisterOwner(this);
@@ -59,6 +63,7 @@ private:
 		RemoveFilesLoaded();
 		TArray<FString> Lines;
 		OldModImporter::MakeSharedMaterials(Lines);
+		CustomModel::MakeShared(Lines);
 		for (const FString& Line : Lines)
 		{
 			UE_LOG(LogAEWEditPartMaker, Display, TEXT("%s"), *Line);

@@ -43,6 +43,7 @@ private:
 	void DoMake();
 	void UseContentBrowserSelection();
 	void ImportOldMods();
+	void ImportNewModel();
 	void DeleteSelected();
 	void ShowRequest();
 	void AddLog(const FString& Line);

@@ -19,6 +19,8 @@ public class AEWEditPartMaker : ModuleRules
 			"PropertyEditor",
 			"ContentBrowser",
 			"AssetRegistry",
+			"AssetTools",
+			"ImageWrapper",
 			"Projects",
 			"Settings",
 			"DesktopPlatform",
@@ -29,6 +31,9 @@ public class AEWEditPartMaker : ModuleRules
 			"RHI",
 			"ClothingSystemRuntimeInterface",
 			"ClothingSystemRuntimeCommon",
+			"AnimGraph",
+			"AnimGraphRuntime",
+			"BlueprintGraph",
 			"AEWModdingCore"
 		});
 	}

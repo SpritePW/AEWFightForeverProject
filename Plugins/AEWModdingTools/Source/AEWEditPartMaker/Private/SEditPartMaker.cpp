@@ -1,6 +1,7 @@
 #include "SEditPartMaker.h"
 #include "EditPartMakerSettings.h"
 #include "OldModImporter.h"
+#include "NewModelImporter.h"
 
 #include "AssetThumbnail.h"
 #include "ContentBrowserModule.h"
@@ -88,6 +89,12 @@ void SEditPartMaker::Construct(const FArguments& InArgs)
 		[
 			AEWToolUI::MakeButton(LOCTEXT("UseSelected", "Use selected mesh"), LOCTEXT("UseSelectedTip", "Use the mesh selected in the Content Browser."),
 				[this]() { UseContentBrowserSelection(); })
+		]
+		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+		[
+			AEWToolUI::MakeButton(LOCTEXT("ImportNew", "Import new model..."),
+				LOCTEXT("ImportNewTip", "Bring in a model rigged on the AEW skeleton (.fbx), with its folders, textures and materials. Put the textures in a folder called textures next to the FBX, named after the material slots: top_color, top_nrm, top_orm. Then check the fields and Make part."),
+				[this]() { ImportNewModel(); }, TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return Tables.IsUsable(); })))
 		]
 		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
 		[
@@ -770,6 +777,38 @@ void SEditPartMaker::ImportOldMods()
 	{
 		AddLog(TEXT("Imported. Check the fields, then Make part."));
 	}
+}
+
+void SEditPartMaker::ImportNewModel()
+{
+	if (!ConfirmDiscard())
+	{
+		return;
+	}
+	IDesktopPlatform* Desktop = FDesktopPlatformModule::Get();
+	TArray<FString> Files;
+	if (!Desktop || !Desktop->OpenFileDialog(FSlateApplication::Get().FindBestParentWindowHandleForDialogs(AsShared()),
+		LOCTEXT("PickNewModel", "Pick a rigged model").ToString(), FEditorDirectories::Get().GetLastDirectory(ELastDirectory::FBX), FString(),
+		TEXT("Rigged model (*.fbx)|*.fbx"), EFileDialogFlags::None, Files) || Files.Num() == 0)
+	{
+		return;
+	}
+	FEditorDirectories::Get().SetLastDirectory(ELastDirectory::FBX, FPaths::GetPath(Files[0]));
+
+	const int32 Chunk = IsEditing() ? 0 : Request.ChunkID;
+	StartNew();
+	AddLog(TEXT("---- import ") + FPaths::GetCleanFilename(Files[0]));
+	TArray<FString> Lines;
+	NewModelImporter::FResult Result;
+	const bool bOk = NewModelImporter::Import(Files[0], Result, Lines);
+	if (bOk)
+	{
+		NewModelImporter::FillRequest(Tables, Result, Request, Lines);
+		Request.ChunkID = Chunk;
+		ShowRequest();
+	}
+	for (const FString& Line : Lines) AddLog(Line);
+	AddLog(bOk ? TEXT("Imported. Check the fields, then Make part.") : TEXT("Not imported - see the errors above."));
 }
 
 void SEditPartMaker::CheckOnly()

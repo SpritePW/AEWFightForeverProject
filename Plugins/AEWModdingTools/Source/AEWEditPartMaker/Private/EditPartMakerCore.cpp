@@ -1,5 +1,6 @@
 #include "EditPartMakerCore.h"
 #include "EditPartMakerSettings.h"
+#include "CustomModel.h"
 #include "AEWTableUtils.h"
 #include "AEWPackaging.h"
 #include "AEWOwnership.h"
@@ -382,7 +383,7 @@ void EditPartMaker::Validate(const FEditPartMakerTables& Tables, const FPartRequ
 		{
 			Errors.Add(TEXT("Mesh has no skeleton."));
 		}
-		else if (!Skeleton->GetPathName().StartsWith(TEXT("/Game/GameData/Resources/Models/WrestlerData/")))
+		else if (!CustomModel::UsesSharedSkeleton(Mesh) && !Skeleton->GetPathName().StartsWith(TEXT("/Game/GameData/Resources/Models/WrestlerData/")))
 		{
 			Warnings.Add(FString::Printf(TEXT("Mesh uses its own skeleton (%s); bone names must match the game's."), *Skeleton->GetName()));
 		}
@@ -495,6 +496,13 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 		return false;
 	}
 
+	TArray<UPackage*> MeshPackages;
+	if (!CustomModel::Prepare(Mesh, MeshPackages, Log))
+	{
+		Log.Add(TEXT("Nothing was changed."));
+		return false;
+	}
+
 	const FScopedTransaction Transaction(LOCTEXT("MakePart", "Make AEW Part"));
 
 	UObject* WA = nullptr;
@@ -547,6 +555,7 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 	RefreshCombinedTables(Tables);
 
 	TArray<UPackage*> Packages = { WA->GetOutermost(), Tables.Parts->GetOutermost(), Tables.Unlock->GetOutermost() };
+	Packages.Append(MeshPackages);
 	int32 PartChunk = 0;
 	{
 		const FString LabelPackage = bKeepAsset ? FindLabel(Tables, FName(*R.RowName), WAPackageName) : MeshFolder(Mesh) / (TEXT("PAL_") + R.WAName);

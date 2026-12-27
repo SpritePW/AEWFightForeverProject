@@ -2469,21 +2469,23 @@ void SAcbEditor::SetTimingUnits(bool bSamples)
 	{
 		return;
 	}
-	auto Convert = [this, bSamples](FString& Field)
+	const FAcbSlotTiming& T = CachedTiming;
+	auto Convert = [this, bSamples, &T](FString& Field, int64 Current)
 	{
 		double Samples = 0.0;
+		const bool bUnchanged = Field.TrimStartAndEnd() == FormatTimingValue(double(Current));
 		const bool bParsed = ParseTimingValue(Field, Samples);
 		if (bParsed)
 		{
 			const bool bOld = bTimingSamples;
 			bTimingSamples = bSamples;
-			Field = FormatTimingValue(Samples);
+			Field = FormatTimingValue(bUnchanged ? double(Current) : FMath::Min(Samples, double(T.NumSamples)));
 			bTimingSamples = bOld;
 		}
 	};
-	Convert(TimingStart);
-	Convert(TimingLoopStart);
-	Convert(TimingLoopEnd);
+	Convert(TimingStart, int64(FMath::RoundToDouble(double(T.StartMs) * double(T.SamplingRate) / 1000.0)));
+	Convert(TimingLoopStart, T.bWaveformLoops ? T.LoopStart : 0);
+	Convert(TimingLoopEnd, T.bWaveformLoops ? T.LoopEnd : T.NumSamples);
 	bTimingSamples = bSamples;
 }
 
@@ -2513,8 +2515,20 @@ bool SAcbEditor::ParseTimingFields(TOptional<int64>& OutStartMs, int64& OutLoopS
 			AddLog(TEXT("ERROR: loop start and end must both be set (") + FString(bTimingSamples ? TEXT("samples") : TEXT("seconds or m:ss.sss")) + TEXT(")."));
 			return false;
 		}
-		OutLoopStart = int64(FMath::RoundToDouble(Start));
-		OutLoopEnd = int64(FMath::RoundToDouble(End));
+		// The fields show milliseconds: a value that wasn't changed stays exact, and one rounded past the end is the end.
+		const int64 Total = int64(T.NumSamples);
+		auto ToSample = [this, Total, Rate](const FString& Field, double Samples, int64 Current)
+		{
+			if (Field.TrimStartAndEnd() == FormatTimingValue(double(Current)))
+			{
+				return Current;
+			}
+			const int64 Sample = int64(FMath::RoundToDouble(Samples));
+			const bool bRoundedPast = !bTimingSamples && Sample > Total && double(Sample - Total) <= Rate / 1000.0;
+			return bRoundedPast ? Total : Sample;
+		};
+		OutLoopStart = ToSample(TimingLoopStart, Start, T.bWaveformLoops ? int64(T.LoopStart) : int64(0));
+		OutLoopEnd = ToSample(TimingLoopEnd, End, T.bWaveformLoops ? int64(T.LoopEnd) : Total);
 	}
 	return true;
 }
