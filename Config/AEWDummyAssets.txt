@@ -11876,6 +11876,15 @@
 /Game/GameData/Resources/Animations/Ingame/068_00000/AM_068_00000_001_A_M_Sys_Woman_Standard_001
 /Game/GameData/Resources/Animations/Ingame/068_00007/A_068_00007_003_A_M_Sys_man_Menu_LO_001
 /Game/GameData/Resources/Animations/Ingame/068_00007/AM_068_00007_003_A_M_Sys_man_Menu_LO_001
+/Game/GameData/Resources/Models/WrestlerData/_Common/Material/MM_Char_CutOutAlpha
+/Game/GameData/Resources/Models/WrestlerData/_Common/Material/MM_Char_Translucent
+/Game/GameData/Resources/Models/WrestlerData/_Common/Material/MM_Eye
+/Game/GameData/Resources/Models/WrestlerData/_Common/Texture/common_checker_orm
+/Game/GameData/Resources/Models/WrestlerData/_Common/Texture/dummy_80p_gray
+/Game/GameData/Resources/Models/WrestlerData/_Common/Texture/eye_highlight_col2
+/Game/GameData/Resources/Models/WrestlerData/M0011_02_Kenny_Omega/Texture/eye_n
+/Game/GameData/Resources/Models/WrestlerData/M0011_02_Kenny_Omega/Texture/eye_orm
+/Game/GameData/Resources/Models/WrestlerData/M0011_02_Kenny_Omega/Texture/T_Eye_pupil_msk
 /Game/GameData/Resources/UI/Credits/T_Credit_logo
 /Game/GameData/Resources/UI/Menu/Custom/Arena/LoadoutIcon/T_LoadoutIcon_Arenasetting
 /Game/GameData/Resources/UI/Menu/Custom/Arena/LoadoutIcon/T_LoadoutIcon_Arenasetting_select
@@ -11952,6 +11961,7 @@
 /Game/GameData/Resources/UI/Menu/Match/Match_Top/Cursor_Thumbnail/T_OnlineMatch_Private07
 /Game/GameData/Resources/UI/Menu/Match/Match_Top/Cursor_Thumbnail/T_OnlineMatch_Private08
 /Game/GameData/Resources/UI/Menu/Match/Match_Top/Cursor_Thumbnail/T_OnlineMatch_Ranked
+/Game/GameData/Resources/UI/Menu/Match/Match_Top/Cursor_Thumbnail/T_SSmode_Play
 /Game/GameData/Resources/UI/Menu/Match/Position_Wrestler_Select/T_WrestlerSelect_CasinoTeam02
 /Game/GameData/Resources/UI/Menu/Match/Position_Wrestler_Select/T_WrestlerSelect_CasinoTeam03
 /Game/GameData/Resources/UI/Menu/Match/Position_Wrestler_Select/T_WrestlerSelect_CasinoTeam04
@@ -11959,4 +11969,3 @@
 /Game/GameData/Resources/UI/TitleBelt_pic/T_Title_AEW_tbsChampion
 /Game/GameData/Resources/UI/TitleBelt_pic/T_Title_AEW_TNTChampion
 /Game/GameData/Resources/UI/TitleBelt_pic/T_Title_AEW_WomansChampion
-/Game/GameData/Resources/UI/Menu/Match/Match_Top/Cursor_Thumbnail/T_SSmode_Play
