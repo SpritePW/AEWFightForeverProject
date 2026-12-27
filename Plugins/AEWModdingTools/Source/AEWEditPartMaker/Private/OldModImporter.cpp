@@ -78,7 +78,6 @@ namespace
 		return Out;
 	}
 
-	// The one in the settings, else the one that comes with the plugin.
 	FString FindRetoc()
 	{
 		const FString Configured = GetDefault<UEditPartMakerSettings>()->RetocPath.FilePath;
@@ -91,7 +90,6 @@ namespace
 
 	class FImporter;
 
-	// Reads the properties of an export the way the game does, with names and links looked up in the mod.
 	class FExportArchive : public FArchiveUObject
 	{
 	public:
@@ -202,14 +200,14 @@ namespace
 		TArray<FString>& Log;
 
 		OldPack::FPack Pack;
-		FString WorkFolder;							// what retoc unpacked, deleted afterwards
+		FString WorkFolder;
 		const OldPack::FPackage* MeshPackage = nullptr;
 		FString MeshFolder;
 
 		TMap<uint64, UClass*> Classes;
-		TMap<FString, UObject*> Imported;			// by lower case old package name
-		TSet<FString> DoubleSided;					// new package names of materials that were two-sided in the mod
-		const OldPack::FPackage* CurrentPackage = nullptr;	// whose exports are in CurrentExports
+		TMap<FString, UObject*> Imported;
+		TSet<FString> DoubleSided;
+		const OldPack::FPackage* CurrentPackage = nullptr;
 		TMap<int32, UObject*> CurrentExports;
 		FString MissingParent;
 		int32 Textures = 0;
@@ -395,7 +393,6 @@ namespace
 		}
 		if (!Object && Wanted && Wanted->IsChildOf(UTexture::StaticClass()))
 		{
-			// The game finds its own texture at this path; the project only needs something to link to.
 			UTexture2D* Texture = NewObject<UTexture2D>(CreatePackage(*PackageName), FName(*FPackageName::GetShortName(PackageName)), RF_Public | RF_Standalone);
 			TArray<uint8> Pixels;
 			Pixels.Init(128, 4 * 4 * 4);
@@ -464,7 +461,6 @@ namespace
 			{
 				return *Own;
 			}
-			// The MM_Hair_2 that all old wrestler mods have, by the hash of its file.
 			if (CityHash64(reinterpret_cast<const char*>(InPack->Data.data()), static_cast<uint32>(InPack->Data.size())) == 0x095852039c4d1af9ull)
 			{
 				if (UMaterial* Hair = GetHairMaterial(true))
@@ -473,7 +469,6 @@ namespace
 					return Hair;
 				}
 			}
-			// Another material the mod brought along itself: it gets its own copy.
 			if (!Property)
 			{
 				return MakeMaterialDummy(Name, GetDefault<UMaterialInstanceConstant>());
@@ -497,7 +492,6 @@ namespace
 		{
 			return nullptr;
 		}
-		// The links of the package that asked for this one are kept.
 		TGuardValue<const OldPack::FPackage*> PackageGuard(CurrentPackage, nullptr);
 		TGuardValue<TMap<int32, UObject*>> ExportGuard(CurrentExports, TMap<int32, UObject*>());
 		TGuardValue<FString> ParentGuard(MissingParent, FString());
@@ -552,7 +546,6 @@ namespace
 		return Texture;
 	}
 
-	// MM_Hair_2 of the old mods, read from its compiled shaders: base color is the vertex color, the textures give the rest.
 	bool FImporter::BuildHairMaterial(UMaterial* Material)
 	{
 		UMaterialFunctionInterface* Dither = LoadObject<UMaterialFunctionInterface>(nullptr, TEXT("/Engine/Functions/Engine_MaterialFunctions02/Utility/DitherTemporalAA.DitherTemporalAA"));
@@ -596,7 +589,6 @@ namespace
 			return Product;
 		};
 
-		// Outputs of a texture: 0 = RGB, 1 = R, 2 = G, 3 = B, 4 = A
 		UMaterialExpressionTextureSampleParameter2D* Color = Texture(TEXT("BaseColor w/Alpha"), TEXT("common_checker_col"), 900);
 		UMaterialExpressionTextureSampleParameter2D* Packed = Texture(TEXT("aO/Roughness/Metallic/Specular"), TEXT("common_checker_orm"), 100);
 		UMaterialExpressionTextureSampleParameter2D* Normal = Texture(TEXT("Normal"), TEXT("common_checker_nml"), 1200);
@@ -642,7 +634,6 @@ namespace
 		return true;
 	}
 
-	// One MM_Hair_2 for all imported mods, where the old mods had it. It is packaged in Essentials_P.
 	UMaterial* FImporter::GetHairMaterial(bool bLoad)
 	{
 		const FString Folder = TEXT("/Game/GameData/Resources/Models/WrestlerData/_Common/Material");
@@ -683,14 +674,12 @@ namespace
 		return Material;
 	}
 
-	// Own materials of the mod go into its folder and keep the original inside. Others are the game's: at their own path and never packaged.
 	UMaterial* FImporter::MakeMaterialDummy(const FString& OldName, const UMaterialInstanceConstant* Instance)
 	{
 		const OldPack::FPackage* Own = Pack.FindPackage(ToStd(OldName));
 		FString PackageName = Own ? NewPackageName(ToFString(Own->Name)) : OldName;
 		for (int32 Number = 2; Own && FindPackage(nullptr, *PackageName); ++Number)
 		{
-			// The original can only get another folder, not another name.
 			PackageName = Result.Folder / FString::Printf(TEXT("Shared%d"), Number) / FPackageName::GetShortName(OldName);
 		}
 		const FString Name = FPackageName::GetShortName(PackageName);
@@ -773,7 +762,6 @@ namespace
 		MissingParent.Empty();
 		ReadProperties(Instance, Package, Package.Exports[Package.MainExport()]);
 
-		// Overrides need shaders of their own, which can't be made from the game's materials. Two-sided is done with the model instead.
 		const FMaterialInstanceBasePropertyOverrides Overrides = Instance->BasePropertyOverrides;
 		Instance->BasePropertyOverrides = FMaterialInstanceBasePropertyOverrides();
 		Instance->bHasStaticPermutationResource = false;
@@ -850,7 +838,6 @@ namespace
 		const OldPack::FExport& MainExport = Package.Exports[Main];
 		ReadProperties(Asset, Package, MainExport);
 
-		// After the properties: which pairs of bodies ignore each other.
 		const size_t Tail = Package.SkipProperties(MainExport.Offset, MainExport.Offset + MainExport.Size);
 		if (Tail != 0)
 		{
@@ -951,7 +938,6 @@ namespace
 			const OldPack::FSection& Section = Source.Sections[SectionIndex];
 			const OldPack::FMeshMaterial& Slot = Source.Materials[Section.Material];
 
-			// Low-poly shapes with an invisible material are what the cloth was made from; nobody sees them.
 			if (Slot.Object < 0 && static_cast<size_t>(-(Slot.Object + 1)) < Package.Imports.size())
 			{
 				const OldPack::FPackage* SlotPackage = Pack.FindPackage(Pack.ResolveImport(Package, Package.Imports[static_cast<size_t>(-(Slot.Object + 1))]));
@@ -975,7 +961,6 @@ namespace
 			}
 			UMaterialInterface* Material = Cast<UMaterialInterface>(Resolve(Package, Slot.Object, nullptr));
 
-			// Every section gets a slot of its own, so that sections stay apart and cloth finds its section again.
 			FString SlotName = ToFString(Slot.Slot);
 			for (int32 Number = 2; SlotNames.Contains(SlotName); ++Number)
 			{
@@ -1116,7 +1101,6 @@ namespace
 			}
 			Mesh->CalculateInvRefMatrices();
 
-			// The game's skeleton gets the extra bones only in memory, as the engine does whenever such a model is opened.
 			UPackage* SkeletonPackage = Skeleton->GetOutermost();
 			const bool bWasDirty = SkeletonPackage->IsDirty();
 			if (!Skeleton->MergeAllBonesToBoneTree(Mesh))
@@ -1186,7 +1170,6 @@ namespace
 				continue;
 			}
 
-			// Where it was attached in the mod.
 			int32 MaterialIndex = INDEX_NONE;
 			for (int32 Index = 0; Index < UsedSections.Num(); ++Index)
 			{
@@ -1231,7 +1214,6 @@ namespace
 				Warn(FString::Printf(TEXT("cloth %s couldn't be read."), *Name));
 				continue;
 			}
-			// The painted masks aren't stored in a packed mod; they are made again from the values in use.
 			for (FClothLODDataCommon& Lod : Cloth->LodData)
 			{
 				Lod.PointWeightMaps.Reset();
@@ -1374,7 +1356,6 @@ void OldModImporter::FillRequest(const FEditPartMakerTables& Tables, const FResu
 	EditPartMaker::SuggestIds(Tables, FString(), Request.PartsID, Request.UnlockID);
 	if (Tables.Parts && Tables.Parts->GetRowStruct())
 	{
-		// Imported before: keep its IDs, so that saved wrestlers still find the part.
 		if (const uint8* Existing = Tables.Parts->FindRowUnchecked(FName(*Request.RowName)))
 		{
 			int64 Value = 0;
@@ -1393,7 +1374,6 @@ void OldModImporter::FillRequest(const FEditPartMakerTables& Tables, const FResu
 		return;
 	}
 
-	// A single piece of clothing: slot and category of the part it replaced.
 	auto Short = [](const FString& Text)
 	{
 		int32 Colon = INDEX_NONE;

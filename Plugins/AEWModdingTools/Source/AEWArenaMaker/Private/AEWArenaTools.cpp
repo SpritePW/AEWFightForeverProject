@@ -1557,7 +1557,6 @@ namespace
 			return true;
 		}
 
-		// The arena's ring presets carry its level name, so they move with it.
 		const FString PresetDir = UAEWArenaTools::RingPresetFolder();
 		for (UObject* Preset : UAEWArenaTools::RingPresetsOf(OldLevel))
 		{

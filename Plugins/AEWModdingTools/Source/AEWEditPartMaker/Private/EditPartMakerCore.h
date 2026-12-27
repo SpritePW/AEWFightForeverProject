@@ -23,7 +23,7 @@ struct FPartRequest
 	FString WAName;
 	int32 PartsID = 0;
 	int32 UnlockID = 0;
-	int32 ChunkID = 0;		// 0 = automatic
+	int32 ChunkID = 0;
 	bool bOverwrite = false;
 
 	bool SameAs(const FPartRequest& Other) const;
@@ -44,10 +44,10 @@ struct FPartDeletePlan
 {
 	TArray<FName> Rows;
 	TArray<FName> UnlockRows;
-	TArray<FString> Folders;		// imported mods, deleted with everything in them
-	TArray<FString> Packages;		// all assets that go
-	TArray<FString> Kept;			// folders of hand-made parts: only the parts asset and its label go
-	TArray<FString> Protected;		// rows that can't be deleted
+	TArray<FString> Folders;
+	TArray<FString> Packages;
+	TArray<FString> Kept;
+	TArray<FString> Protected;
 };
 
 namespace EditPartMaker
@@ -65,13 +65,10 @@ namespace EditPartMaker
 
 	bool MakePart(const FEditPartMakerTables& Tables, const FPartRequest& Request, TArray<FString>& OutLog);
 
-	// Package of the part's WA_ asset, empty when the row has none.
 	FString GetPartPackage(const FEditPartMakerTables& Tables, FName Row);
 
-	// The label the part is or will be packaged with, empty when not known yet.
 	FString LabelFor(const FEditPartMakerTables& Tables, const FPartRequest& Request);
 
-	// Fills the request with what the row and its WA_ asset have, to edit the part. False when there is no such row.
 	bool ReadPart(const FEditPartMakerTables& Tables, FName Row, FPartRequest& OutRequest, TArray<FString>& OutLog);
 
 	void PlanDelete(const FEditPartMakerTables& Tables, const TArray<FName>& Rows, FPartDeletePlan& OutPlan);

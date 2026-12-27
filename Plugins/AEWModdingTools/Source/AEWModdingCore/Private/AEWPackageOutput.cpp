@@ -251,7 +251,6 @@ namespace AEWPackaging
 		return bAll;
 	}
 
-	// README.txt for a mod's zip: which files go into the game, and that the tables pak doesn't.
 	static FString ModReadme(const FString& Mod, const TArray<FString>& Paks, const FString& TablesPak)
 	{
 		TArray<FString> Lines;

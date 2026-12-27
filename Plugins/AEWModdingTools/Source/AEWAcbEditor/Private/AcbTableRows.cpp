@@ -270,7 +270,6 @@ namespace AcbTableRowsLocal
 		return Name;
 	}
 
-	// A name as the game shows it.
 	FString LabelText(const FString& Name)
 	{
 		return Name.Replace(TEXT("_"), TEXT(" "));

@@ -164,7 +164,6 @@ namespace Detail
 				}
 				Entries[Order[Index]] = Entry;
 			}
-			// Localized packages and redirects follow. Mods have none.
 			for (size_t At = Base + StoreSize; At < Data.size(); ++At)
 			{
 				if (Data[At] != 0)
@@ -215,11 +214,10 @@ namespace Detail
 		}
 	};
 
-	// Text as it is in the file: its length and its bytes, so that nothing has to be converted.
 	struct FIndex
 	{
 		std::string Mount;
-		std::map<uint32_t, std::string> Files;		// by chunk index
+		std::map<uint32_t, std::string> Files;
 
 		static bool ReadText(FReader& In, std::string& Out)
 		{
@@ -379,7 +377,6 @@ namespace Detail
 			return Files.size() == Entries.size();
 		}
 
-		// Moves the mount point up until the file is under it.
 		void Include(const std::string& FullPath)
 		{
 			std::string NewMount = Mount;
@@ -588,7 +585,6 @@ namespace Detail
 			}
 		}
 
-		// The blocks of a chunk: false when they are out of range. bOutPlain: none is compressed.
 		bool BlocksOf(size_t Chunk, size_t& OutFirst, size_t& OutCount, bool& bOutPlain) const
 		{
 			const std::pair<uint64_t, uint64_t>& Span = Spans[Chunk];
@@ -837,7 +833,6 @@ namespace PakAdd
 			return false;
 		}
 
-		// The objects other packages can link to are found by the hash of their path.
 		const size_t ExportSize = 72;
 		const size_t ExportCount = (Summary[BundleOffset] - Summary[ExportOffset]) / ExportSize;
 		FBytes Rest(Old.begin() + Summary[HashesOffset] + Summary[HashesSize], Old.end());
@@ -982,7 +977,6 @@ namespace PakAdd
 			return false;
 		}
 
-		// What is linked, and what those link to in turn.
 		std::vector<uint64_t> Links;
 		for (const auto& Pair : Header.Entries)
 		{

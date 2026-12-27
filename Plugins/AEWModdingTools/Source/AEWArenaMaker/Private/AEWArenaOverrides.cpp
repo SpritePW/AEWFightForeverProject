@@ -2030,7 +2030,6 @@ bool UAEWArenaTools::UpdateEntranceSwaps(bool bReport)
 	const FString TablePath = TEXT("/Game/GameData/Assets/DataTable/Cutscene/DT_ConvertEntranceCutsceneList");
 	const FString StructPath = TEXT("/Game/GameData/Assets/Struct/CutScene/FConvertEntranceCutsceneParam.FConvertEntranceCutsceneParam");
 	UDataTable* Table = LoadObject<UDataTable>(nullptr, *(TablePath + TEXT(".DT_ConvertEntranceCutsceneList")), nullptr, LOAD_NoWarn | LOAD_Quiet);
-	// extended format: the game's rows are in _Original, ours go into _New
 	UDataTable* Composite = nullptr;
 	UDataTable* GameTable = nullptr;
 	UDataTable* NewTable = nullptr;
@@ -2151,7 +2150,7 @@ bool UAEWArenaTools::UpdateEntranceSwaps(bool bReport)
 		uint8* GameRow = GameTable ? GameTable->FindRowUnchecked(RowName) : nullptr;
 		if (!Row && GameRow)
 		{
-			Table->AddRow(RowName, AEWTables::FRowBuffer(RowStruct, GameRow).AsRow());		// a _New row replaces the whole game row
+			Table->AddRow(RowName, AEWTables::FRowBuffer(RowStruct, GameRow).AsRow());
 			Row = Table->FindRowUnchecked(RowName);
 		}
 		if (!Row)

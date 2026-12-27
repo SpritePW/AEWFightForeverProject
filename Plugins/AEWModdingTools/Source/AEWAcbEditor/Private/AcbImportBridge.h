@@ -9,7 +9,7 @@ namespace AcbImportBridge
 	{
 		FString AcbFile;
 		FString PackagePath;
-		int32 ChunkId = 0;		// of its label, 0 = automatic
+		int32 ChunkId = 0;
 		bool bHasStreamingAwb = false;
 		FString AwbDirectory;
 		bool bAwbAlreadyCopied = false;

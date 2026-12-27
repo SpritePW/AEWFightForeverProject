@@ -2297,8 +2297,6 @@ namespace
 		return Aprons;
 	}
 
-	// Puts the level's ring presets in the label of the arena they belong to, so
-	// they are cooked into that arena's chunk. The label keeps its chunk.
 	const TCHAR* RsTemplateEnding = TEXT("_Template");
 
 	bool RsIsTemplateMap(const UWorld* World)
@@ -3594,7 +3592,6 @@ namespace
 				}
 				if (bColor && !Texture && (FCString::Strcmp(Part, TEXT("Padding")) == 0 || FCString::Strcmp(Part, TEXT("CornerPads")) == 0))
 				{
-					// As in game: their textures are one flat colour, white shows the chosen colour as it is.
 					Texture = LoadObject<UTexture>(nullptr, TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture"));
 				}
 				if (!Texture)
@@ -6310,8 +6307,6 @@ namespace
 		return TEXT("old drawn cage removed (MMA OCTAGON now uses the octagon model)");
 	}
 
-	// Older versions built a drawn cage into the 8-sided ring. MMA OCTAGON now
-	// uses the Stadium Stampede octagon model in game, so any old cage goes.
 	FString RsRefreshCage(UWorld* World, AActor*& Ring, AActor* Look)
 	{
 		if (!Ring || !Ring->Tags.Contains(RsCageTag))

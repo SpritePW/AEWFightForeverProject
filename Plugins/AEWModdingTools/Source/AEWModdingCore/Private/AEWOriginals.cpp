@@ -177,7 +177,6 @@ namespace AEWOriginals
 			FSHA1::HashBuffer(Data.data(), Data.size(), OutHash);
 		};
 
-		// Only the materials this pak has or links to are loaded.
 		TMap<uint64, FAssetData> Materials;
 		TArray<FAssetData> Assets;
 		FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get().GetAssetsByClass(UMaterial::StaticClass()->GetFName(), Assets, true);
@@ -219,7 +218,6 @@ namespace AEWOriginals
 		{
 			return true;
 		}
-		// The data first: until the new .utoc is there, the old one is still right.
 		if (!WriteFile(DataFile, Tail, FILEWRITE_Append) || !WriteFile(TocFile, Toc, 0))
 		{
 			return Fail(TEXT("the pak couldn't be written"));

@@ -54,7 +54,6 @@ public:
 	}
 
 private:
-	// They come with the project; this only makes them when they are missing.
 	void MakeSharedMaterials()
 	{
 		RemoveFilesLoaded();

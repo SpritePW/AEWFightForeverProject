@@ -107,12 +107,10 @@ namespace AEWPackaging
 		});
 	}
 
-	// Labels of other mods pull in the assets they use. With the same priority the cook fails when one label is on and the other off.
 	static const int32 EssentialPriority = 20;
 
 	void AddToEssentials(const FString& LabelPackage, const TArray<UObject*>& Assets, TArray<UPackage*>& ToSave, TArray<FString>* Log)
 	{
-		// Not recursive: what the assets use is the game's.
 		UPrimaryAssetLabel* Label = UpdateLabel(LabelPackage, EssentialsChunk(), Assets, false, false, ToSave, Log);
 		if (!Label)
 		{
@@ -745,8 +743,6 @@ namespace AEWPackaging
 		}
 	}
 
-	// A table that links straight to sounds this project doesn't have lost those links when it was imported: packaged, it
-	// would take the sounds away in the game.
 	static bool HasLostSounds(const UDataTable* Table)
 	{
 		int32 Set = 0;
@@ -932,7 +928,6 @@ namespace AEWPackaging
 		bool bRecursive = false;
 	};
 
-	// Also true for dummies: they stand for a game asset.
 	static bool IsCookedGamePackage(const FString& PackageName)
 	{
 		if (AEWDummies::IsDummy(PackageName))
@@ -1234,7 +1229,6 @@ namespace AEWPackaging
 			return false;
 		};
 
-		// Assets of the Essential Mods are in Essentials_P: other mods don't bring them along.
 		TArray<FString> EssentialFolders;
 		for (const FSoftObjectPath& Path : Settings()->EssentialLabels)
 		{

@@ -412,7 +412,6 @@ void SChunkNamesPanel::OnChunksChanged()
 	RefreshAt = 0.0;
 }
 
-// A label edited by hand, in its own window.
 void SChunkNamesPanel::OnObjectChanged(UObject* Object, FPropertyChangedEvent&)
 {
 	if (Object && Object->IsA<UPrimaryAssetLabel>())
@@ -514,7 +513,6 @@ void SChunkNamesPanel::Refresh()
 	}
 	for (int32 Index = 0; !Keep.IsValid() && Index < VisibleItems.Num(); ++Index)
 	{
-		// The chunk is gone because its last label moved: go along with it.
 		if (SelectedBefore.Num() > 0 && VisibleItems[Index]->LabelObjects.Contains(SelectedBefore[0]))
 		{
 			Keep = VisibleItems[Index];

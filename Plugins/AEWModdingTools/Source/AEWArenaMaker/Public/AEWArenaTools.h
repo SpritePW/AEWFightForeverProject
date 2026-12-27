@@ -166,12 +166,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
 	static int32 CreateRingSet();
 
-	// Labels a folder for packaging like the plugin's own tools do: an existing
-	// label keeps its chunk, a new one gets the next free chunk. Returns the chunk.
 	UFUNCTION(BlueprintCallable, Category = "AEW|Packaging")
 	static int32 LabelFolder(const FString& Folder, const FString& LabelName);
 
-	// The ring presets (RSP_<Level>, RSP_<Level>_3/_4/_6/_8) of one arena.
 	static FString RingPresetFolder();
 	static TArray<UObject*> RingPresetsOf(const FString& Level);
 

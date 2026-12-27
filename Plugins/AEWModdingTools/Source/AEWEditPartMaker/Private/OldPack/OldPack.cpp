@@ -103,7 +103,6 @@ namespace OldPack
 			}
 			else
 			{
-				// Unreal has no infinities in its halves; the largest exponent is clamped.
 				Value = std::ldexp(static_cast<float>(Mantissa + 1024), (Exponent == 31 ? 30 : Exponent) - 25);
 			}
 			return (Half & 0x8000) ? -Value : Value;
@@ -141,7 +140,6 @@ namespace OldPack
 			Out[2] = (B << 3) | (B >> 2);
 		}
 
-		// 16 pixels, BGRA. bFourColors: DXT5 blocks never use the transparent mode.
 		void DecodeColorBlock(const uint8_t* In, uint8_t* Out, bool bFourColors)
 		{
 			const uint16_t C0 = static_cast<uint16_t>(In[0] | (In[1] << 8));
@@ -398,7 +396,6 @@ namespace OldPack
 			}
 			else if (Type == "BoolProperty")
 			{
-				// The value is part of the tag.
 				if (Wanted && Property == *Wanted && Cursor.Has(1))
 				{
 					*OutValue = FCursor(Data.data(), Cursor.Pos + 1, Cursor.Pos);
@@ -492,7 +489,6 @@ namespace OldPack
 
 	bool FPack::ReadBulk(const FPackage& Package, uint8_t Type, FBytes& Out) const
 	{
-		// Same id as the asset, only the type at the end differs.
 		return Read(Package.Chunk.substr(0, 23) + static_cast<char>('0' + Type), Out);
 	}
 
@@ -561,7 +557,6 @@ namespace OldPack
 			Package.Exports.push_back(Export);
 		}
 
-		// The data of the exports follows the header in the order of the "serialize" commands of the bundles.
 		const size_t EntryBytes = Package.Exports.size() * 2 * 8;
 		if (EntryBytes > static_cast<size_t>(GraphOffset) - BundleOffset)
 		{
@@ -626,7 +621,6 @@ namespace OldPack
 		{
 			return Found->second;
 		}
-		// "MM_Hair_2" is stored as "MM_Hair" and a number that only the game's loader knows, so the usual numbers are tried.
 		for (const std::string& Candidate : Package.Names)
 		{
 			if (Candidate.size() < 2 || Candidate[0] != '/' || Candidate.compare(0, 8, "/Script/") == 0)
@@ -721,7 +715,6 @@ namespace OldPack
 			return false;
 		}
 
-		// Only the first LOD is needed.
 		Cursor.Skip(2);
 		const int32_t CookedOut = Cursor.Get<int32_t>();
 		const int32_t Inlined = Cursor.Get<int32_t>();
@@ -807,7 +800,6 @@ namespace OldPack
 			return false;
 		}
 
-		// Colors painted on the model. Many hair materials get their color from these alone.
 		FBulkArray Colors;
 		FCursor HasColors;
 		if (Package.FindProperty(Export, "bHasVertexColors", HasColors) && HasColors.Get<uint8_t>() != 0)

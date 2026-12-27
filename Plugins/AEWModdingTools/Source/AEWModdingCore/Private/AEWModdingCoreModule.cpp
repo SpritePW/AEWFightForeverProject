@@ -333,7 +333,7 @@ private:
 			AEWPackaging::RebuildTableLabels(Log);
 		}
 		TArray<UPackage*> Moved;
-		AEWPackaging::ApplyEssentialLabels(Moved, &Log);		// a label just added to Essential Mods
+		AEWPackaging::ApplyEssentialLabels(Moved, &Log);
 		if (Moved.Num() > 0)
 		{
 			UEditorLoadingAndSavingUtils::SavePackages(Moved, false);

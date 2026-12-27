@@ -285,7 +285,7 @@ namespace AEWTables
 			}
 			if (FScriptMapHelper(Map, Map->ContainerPtrToValuePtr<void>(Row)).Num() == 0)
 			{
-				Original->RemoveRow(Name);		// not one of the game's rows
+				Original->RemoveRow(Name);
 			}
 		}
 		if (Moved > 0)

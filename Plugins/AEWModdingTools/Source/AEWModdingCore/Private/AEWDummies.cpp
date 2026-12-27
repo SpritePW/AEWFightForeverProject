@@ -40,21 +40,21 @@ namespace AEWDummies
 		{
 			FString Package;
 			FString Class;
-			FString Parent;		// class path, blueprints only
+			FString Parent;
 		};
 
 		struct FLink
 		{
 			FString Row;
-			FString Path;		// "Field", "Struct.Field" or "Array[2].Field"
-			FString Target;		// object path
+			FString Path;
+			FString Target;
 		};
 
 		struct FTableLinks
 		{
 			FString Package;
 			TArray<FLink> Links;
-			TArray<FLink> Lists;	// lists that got lost; Target is their text
+			TArray<FLink> Lists;
 		};
 
 		TSet<FName> GDummies;
@@ -65,7 +65,6 @@ namespace AEWDummies
 			return FPaths::ProjectConfigDir() / TEXT("AEWDummyAssets.txt");
 		}
 
-		// The blueprint being made. Still there on the next run = the editor crashed on it.
 		FString MarkerPath()
 		{
 			return FPaths::ProjectSavedDir() / TEXT("AEWDummyInProgress.txt");
@@ -170,7 +169,6 @@ namespace AEWDummies
 			return UPackage::SavePackage(Package, Asset, RF_Public | RF_Standalone, *File, GError, nullptr, false, true, SAVE_NoError, nullptr, FDateTime::MinValue(), false);
 		}
 
-		// One empty frame: the engine shows a load error for every animation without any. Returns false when it already has one.
 		bool GiveFrame(UAnimSequence* Sequence)
 		{
 			FIntProperty* Frames = FindFProperty<FIntProperty>(UAnimSequence::StaticClass(), TEXT("NumFrames"));
@@ -241,7 +239,6 @@ namespace AEWDummies
 			{
 				return Property;
 			}
-			// user structs: <name>_<number>_<guid>
 			FString Short = Name;
 			if (!Name.Contains(TEXT("_")))
 			{
@@ -267,7 +264,6 @@ namespace AEWDummies
 
 		enum class ELink : uint8 { Set, Kept, NoField, NoTarget };
 
-		// Only fills empty links.
 		ELink Restore(const UStruct* Struct, uint8* Data, const FString& Path, const FString& Target)
 		{
 			FString Head = Path;
@@ -332,7 +328,6 @@ namespace AEWDummies
 			int32 Repaired = 0;
 			FScopedSlowTask Progress(Assets.Num(), LOCTEXT("Creating", "Creating dummy assets..."));
 			Progress.MakeDialog(true);
-			// Blueprints last: everything else is on disk by then.
 			for (int32 Pass = 0; Pass < 2 && !Progress.ShouldCancel(); ++Pass)
 			{
 				for (const FAsset& Asset : Assets)
@@ -460,7 +455,7 @@ namespace AEWDummies
 					uint8* const* Row = Table->GetRowMap().Find(FName(*Link.Row));
 					if (!Row)
 					{
-						continue;	// row deleted in this project
+						continue;
 					}
 					const ELink Result = Restore(Table->GetRowStruct(), *Row, Link.Path, Link.Target);
 					if (Result == ELink::Set)
@@ -526,7 +521,6 @@ namespace AEWDummies
 		}
 	}
 
-	// Everything that lands in a mod's chunk without being listed: folders of labels, and what recursive labels depend on.
 	static void CollectPulled(const TArray<FAssetData>& Labels, TSet<FName>& Out)
 	{
 		IAssetRegistry& AR = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
@@ -589,7 +583,6 @@ namespace AEWDummies
 			Path.RemoveFromEnd(TEXT("/"));
 			Never.Add(Path + TEXT("/"));
 		}
-		// A dummy someone labelled has been replaced with a real asset.
 		TSet<FName> Labelled;
 		TArray<FAssetData> Labels;
 		FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get().GetAssetsByClass(UPrimaryAssetLabel::StaticClass()->GetFName(), Labels, true);
@@ -604,7 +597,6 @@ namespace AEWDummies
 			}
 		}
 		const FString Audio = TEXT("/Game/GameData/Assets/Audio/");
-		// PAL_MasterMaterials is between the stand-ins for the game's materials.
 		const FString Masters = TEXT("/Game/GameData/Resources/Models/WrestlerData/_Common/Material/");
 		TSet<FName> Pulled;
 		bool bPulledRead = false;
@@ -620,7 +612,6 @@ namespace AEWDummies
 			}
 			if (*Cooked && !Labelled.Contains(Name))
 			{
-				// Sheets of a mod are in the same folders as the sound dummies. A dummy that no label takes along ends up in pakchunk0, which isn't shipped.
 				if (Folder.StartsWith(Audio) || Folder == Masters)
 				{
 					if (!bPulledRead)

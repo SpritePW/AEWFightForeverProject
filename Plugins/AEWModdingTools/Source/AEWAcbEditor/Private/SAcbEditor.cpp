@@ -920,7 +920,6 @@ void SAcbEditor::LoadJukebox(const FString& Cue)
 
 void SAcbEditor::SetJukebox(FName Field, const FString& Value)
 {
-	// The rows can have changed since the cue was selected. By name, as the list may have another cue selected already.
 	LoadJukebox(FString(Jukebox.Cue));
 	if (!CanEditJukebox() || Jukebox.Values.FindRef(Field).Equals(Value, ESearchCase::CaseSensitive))
 	{
@@ -1158,7 +1157,6 @@ TArray<SAcbEditor::FGameCue> SAcbEditor::FindGameCues() const
 	{
 		return Found;
 	}
-	// Cues that belong together have to come from the same place, so a game cue's name only counts when every row has one.
 	bool bWholeNames = true;
 	TArray<FString> Names;
 	for (const TSharedPtr<FAcbCueTemplate>& Row : CueTemplates)
@@ -1872,7 +1870,6 @@ void SAcbEditor::AddTrack()
 		NewAudioFile.Reset();
 		ResetCueNames();
 		UpdateGameCues();
-		// Show what was added, for its jukebox labels.
 		const TSharedPtr<FAcbCueRow>* AddedRow = Names.Num() > 0 ? VisibleRows.FindByPredicate([&Names](const TSharedPtr<FAcbCueRow>& Row) { return Row->Name == Names[0]; }) : nullptr;
 		if (AddedRow)
 		{

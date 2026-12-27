@@ -345,7 +345,7 @@ namespace AEWOwnership
 		GetMods(Mods);
 
 		TSet<FString> Known;
-		Known.Add(NormalizeLabel(AEWPackaging::Settings()->DataTablesLabel));	// rows that belong to Essentials_P itself
+		Known.Add(NormalizeLabel(AEWPackaging::Settings()->DataTablesLabel));
 		TMap<FString, FString> PackageToMod;
 		TMap<FString, FString> ShortToMod;
 		TSet<FString> Ambiguous;
@@ -434,7 +434,6 @@ namespace AEWOwnership
 				}
 				else if (AEWTables::GetArenaMap(RS))
 				{
-					// one row holds the entrance swaps of several arenas: packaging gives each mod its own part
 					O.Owner = SharedOwner();
 					O.How = EHow::Shared;
 				}

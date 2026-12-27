@@ -160,7 +160,6 @@ private:
 		}
 	}
 
-	// A streamed .awb is packed with its cue sheet, so it moves along.
 	void OnChunksChanged()
 	{
 		if (IsRunningCommandlet() || bSyncing)

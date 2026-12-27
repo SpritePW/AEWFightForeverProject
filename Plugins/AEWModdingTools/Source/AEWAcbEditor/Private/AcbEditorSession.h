@@ -71,14 +71,10 @@ public:
 	void ClearTemplate();
 	bool HasTemplate() const { return Template != nullptr; }
 	TArray<FString> GetGameCueNames() const;
-	// The game cue a new cue gets its sound settings from: the one its name starts with, else the preset's, else one with the same start or category.
-	// bOutByName: false when only the category fits, so table rows of that cue say nothing about the new one.
 	FString FindGameCueFor(const FString& Name, const FAcbCueTemplate& Cue, const TArray<struct FAcbCuePreset>& Presets, bool bMatchWholeName, bool& bOutByName) const;
 
-	// The game cue whose whole name the new name starts with, e.g. sfx_strike_kick_strong for sfx_strike_kick_strong_mine.
 	FString FindGameCueNamedIn(const FString& Name) const;
 
-	// The name a cue row gives, with the file name added when it is empty or ends in _.
 	static FString CueNameFor(const FString& Pattern, const FString& AudioFile);
 
 	bool FindTemplateCue(const FString& Name, const AcbCore::AcbDocument*& OutDocument, int32& OutIndex) const;

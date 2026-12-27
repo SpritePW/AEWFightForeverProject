@@ -62,32 +62,27 @@ namespace AEWStandalone
 			bool bTables = false;
 		};
 
-		// The arena list in the data tables label (EArenaID). Essentials_P gets its first Keep entries, a mod the game's own ones and
-		// those of its arenas.
 		struct FEnumSnap
 		{
 			TStrongObjectPtr<UUserDefinedEnum> Enum;
-			TArray<TPair<FName, int64>> Entries;	// without _MAX
+			TArray<TPair<FName, int64>> Entries;
 			TMap<FName, FText> Display;
 			int32 Keep = 0;
-			TMap<int64, FString> Owner;				// mod arena -> label
+			TMap<int64, FString> Owner;
 		};
 
-		// One BuildCookRun. With bTables, one unit and its trimmed tables; without, any number of units and no tables.
 		struct FPass
 		{
 			TArray<int32> Units;
 			bool bTables = false;
-			bool bEssentials = false;	// Essentials_P: all tables with only the Essential Mods' rows, and their assets
+			bool bEssentials = false;
 		};
 
-		// "Essentials"
 		FString EssentialsZip()
 		{
 			return AEWPackaging::EssentialsPak().LeftChop(2);
 		}
 
-		// The pak in a mod's zip with its rows, for the Table Merger
 		const TCHAR* ModTablesPak = TEXT("DataTables_P");
 
 		struct FRun
@@ -105,7 +100,7 @@ namespace AEWStandalone
 			TArray<TStrongObjectPtr<UDataTable>> Composites;
 			TArray<FLabelSnap> Labels;
 			TArray<FEnumSnap> Enums;
-			TArray<TSoftObjectPtr<UObject>> LabelExtras;	// what the data tables label holds besides tables (EArenaID)
+			TArray<TSoftObjectPtr<UObject>> LabelExtras;
 			TArray<FString> Log;
 			TArray<FString> Done;
 			TArray<FString> Failed;
@@ -259,7 +254,6 @@ namespace AEWStandalone
 			return false;
 		}
 
-		// Unit: keep only its rows. No unit: all rows back.
 		void ApplyRows(FRun& Run, const FUnit* Unit)
 		{
 			for (FTableSnap& Snap : Run.Tables)
@@ -281,7 +275,6 @@ namespace AEWStandalone
 					}
 					if (ArenaMap)
 					{
-						// entrance swaps: only those of this mod's arenas
 						AEWTables::FRowBuffer Part(Table->GetRowStruct(), Snap.Rows[i]->Memory);
 						int32 Removed = 0;
 						const int32 Own = AEWTables::FilterArenaMap(ArenaMap, Part.Memory, [&Run, Unit](int64 Arena) { return OwnsArena(Run, *Unit, Arena); }, &Removed);
@@ -326,7 +319,6 @@ namespace AEWStandalone
 
 		void ApplyLabels(FRun& Run, const FPass* Pass)
 		{
-			// A mod's pack: of what isn't a table, only the enums it adds entries to. The tables are set by RebuildTableLabels.
 			const FUnit* Mod = Pass && Pass->bTables && !Pass->bEssentials ? &Run.Units[Pass->Units[0]] : nullptr;
 			for (FLabelSnap& Snap : Run.Labels)
 			{
@@ -387,7 +379,6 @@ namespace AEWStandalone
 			}
 		}
 
-		// Unit: only the entries that go with it. No unit: all entries back.
 		void ApplyEnums(FRun& Run, const FUnit* Unit, bool bEssentials)
 		{
 			for (FEnumSnap& Snap : Run.Enums)
@@ -401,8 +392,6 @@ namespace AEWStandalone
 				TMap<FName, FText> Display = Snap.Display;
 				if (Unit)
 				{
-					// UE numbers the entries of a loaded enum by position, so a mod's arena gets another value in its own pack. Its
-					// name (NewEnumerator<arena>) stays, and that is what the rows are saved with and the Table Merger reads.
 					Entries.Reset();
 					for (int32 i = 0; i < Snap.Entries.Num(); ++i)
 					{
@@ -423,8 +412,6 @@ namespace AEWStandalone
 			}
 		}
 
-		// Entries at the end of an enum that only rows of other mods use are left out of Essentials_P: the Table Merger adds
-		// them back for the mods it merges. Entries in the middle stay: removing them would renumber the ones after.
 		void CollectEnums(FRun& Run, bool bEssentialsOnly)
 		{
 			TArray<AEWOwnership::FRowOwner> Rows;
@@ -477,7 +464,7 @@ namespace AEWStandalone
 						const int64 Value = It->GetPropertyValue_InContainer(*Data);
 						if (Value >= AEWTables::GameArenas && !R.Owner.IsEmpty() && R.Row.ToString() == LexToString(Value))
 						{
-							Owner.Add(Value, R.Owner);		// the arena's own row
+							Owner.Add(Value, R.Owner);
 						}
 						if (OtherMods.Contains(R.Owner))
 						{
@@ -652,7 +639,6 @@ namespace AEWStandalone
 				return;
 			}
 			TArray<FString> Sub;
-			// Essentials_P: every extended table in the project, changed or not
 			TArray<UDataTable*> Used;
 			if (Pass.bEssentials)
 			{
@@ -911,12 +897,12 @@ namespace AEWStandalone
 		TMap<FString, int32> ByZip;
 		TMap<FString, int32> LabelUnit;
 		TSet<FString> NotCooked;
-		NotCooked.Add(AEWOwnership::NormalizeLabel(AEWPackaging::Settings()->DataTablesLabel));		// Essentials' own rows
+		NotCooked.Add(AEWOwnership::NormalizeLabel(AEWPackaging::Settings()->DataTablesLabel));
 		for (const AEWOwnership::FModInfo& M : Mods)
 		{
 			if (AEWPackaging::IsEssentialLabel(M.Label) || M.Chunk == AEWPackaging::EssentialsChunk())
 			{
-				NotCooked.Add(M.Label);		// in Essentials_P: its rows don't count as unowned
+				NotCooked.Add(M.Label);
 				continue;
 			}
 			if (M.Chunk <= 0)
@@ -932,7 +918,6 @@ namespace AEWStandalone
 			}
 			const FString Zip = ZipFor(M.Chunk, M.Name);
 			const FString Key = Zip.ToLower();
-			// Mods in the same chunk are one pak, also when the chunk has no name yet.
 			int32 Index = Out.IndexOfByPredicate([&M](const FUnit& Unit) { return Unit.Chunks.Contains(M.Chunk); });
 			if (Index == INDEX_NONE)
 			{
@@ -986,13 +971,12 @@ namespace AEWStandalone
 		Out.Sort([](const FUnit& A, const FUnit& B) { return A.Zip < B.Zip; });
 	}
 
-	// The Essential Mods as one unit: their labels, their rows and the shared rows.
 	static void GetEssentials(FUnit& Out)
 	{
 		Out = FUnit();
 		Out.Zip = EssentialsZip();
 		Out.Chunks.Add(AEWPackaging::EssentialsChunk());
-		Out.Labels.Add(AEWOwnership::NormalizeLabel(AEWPackaging::Settings()->DataTablesLabel));		// owner of Essentials' own rows
+		Out.Labels.Add(AEWOwnership::NormalizeLabel(AEWPackaging::Settings()->DataTablesLabel));
 		TArray<AEWOwnership::FRowOwner> Rows;
 		TArray<AEWOwnership::FModInfo> Mods;
 		AEWOwnership::Collect(Rows, &Mods);
@@ -1093,7 +1077,6 @@ namespace AEWStandalone
 		AEWOwnership::GetModTables(Tables);
 		for (UDataTable* Table : Tables)
 		{
-			// only the _New tables with rows are trimmed, saved and restored: an empty one never ends up in a pack
 			const UScriptStruct* Struct = Table->GetRowStruct();
 			if (!Struct || Table->GetRowMap().Num() == 0)
 			{
@@ -1110,7 +1093,7 @@ namespace AEWStandalone
 		}
 		if (bEssentialsOnly)
 		{
-			CollectComposites(*Run);		// cooked only in Essentials_P: refreshed once their _New tables are trimmed
+			CollectComposites(*Run);
 		}
 
 		TArray<AEWOwnership::FModInfo> Mods;

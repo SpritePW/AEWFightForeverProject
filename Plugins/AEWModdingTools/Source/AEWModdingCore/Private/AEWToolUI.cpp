@@ -141,11 +141,10 @@ namespace AEWToolUI
 
 	TSharedRef<SWidget> MakeChunkField(int32* Target, TFunction<FString()> LabelPackage)
 	{
-		// The labels are looked at once a second, not on every frame.
 		struct FHint
 		{
 			int32 Chunk = MIN_int32;
-			int32 LabelChunk = 0;		// of the label when it is made already
+			int32 LabelChunk = 0;
 			double Time = 0.0;
 			FText Text;
 		};

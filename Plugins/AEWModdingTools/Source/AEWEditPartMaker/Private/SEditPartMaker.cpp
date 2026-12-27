@@ -370,7 +370,6 @@ void SEditPartMaker::SelectEditedRow()
 	}
 }
 
-// Selecting in code is ESelectInfo::Direct. The part is loaded on the next tick: a question can't be asked in the middle of a click.
 void SEditPartMaker::OnPartSelected(TSharedPtr<FEditPartListItem> Item, ESelectInfo::Type How)
 {
 	if (How == ESelectInfo::Direct || !Item.IsValid())
@@ -500,7 +499,6 @@ void SEditPartMaker::Select(const TSharedPtr<STextComboBox>& Combo, const TArray
 	}
 }
 
-// A value the lists don't have stays what it is, instead of turning into the first one of the list.
 void SEditPartMaker::AddOption(const TSharedPtr<STextComboBox>& Combo, TArray<TSharedPtr<FString>>& Options, const FString& Value)
 {
 	if (Value.IsEmpty() || Options.ContainsByPredicate([&Value](const TSharedPtr<FString>& Option) { return *Option == Value; }))
@@ -724,7 +722,7 @@ void SEditPartMaker::ImportOldMods()
 	}
 	FEditorDirectories::Get().SetLastDirectory(ELastDirectory::GENERIC_IMPORT, FPaths::GetPath(Files[0]));
 
-	const int32 Chunk = IsEditing() ? 0 : Request.ChunkID;		// a chunk picked before is for all of them
+	const int32 Chunk = IsEditing() ? 0 : Request.ChunkID;
 	StartNew();
 	const bool bMakeParts = Files.Num() > 1;
 	TArray<FString> Failed;

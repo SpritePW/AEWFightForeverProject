@@ -28,7 +28,6 @@ public:
 
 	void Construct(const FArguments& InArgs);
 
-	// Starts a new part with this mesh.
 	void SetMesh(USkeletalMesh* Mesh);
 
 private:
@@ -63,8 +62,8 @@ private:
 
 	FEditPartMakerTables Tables;
 	FPartRequest Request;
-	FPartRequest Saved;			// what Request was when it was loaded, saved or emptied
-	FString EditingRow;			// the existing part in the fields, empty for a new one
+	FPartRequest Saved;
+	FString EditingRow;
 
 	TArray<TSharedPtr<FString>> SlotOptions;
 	TArray<TSharedPtr<FString>> GenderOptions;

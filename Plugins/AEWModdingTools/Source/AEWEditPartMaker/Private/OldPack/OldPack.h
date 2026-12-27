@@ -7,7 +7,6 @@
 #include <unordered_map>
 #include <vector>
 
-// Reads the assets of packed UE 4.27 mods from the chunks that retoc's unpack-raw writes. Plain C++ so that it can be tested outside the editor.
 namespace OldPack
 {
 	typedef std::vector<uint8_t> FBytes;
@@ -41,7 +40,6 @@ namespace OldPack
 			return Value;
 		}
 
-		// A count that has to fit in what is left when every item takes at least ItemSize bytes.
 		size_t GetCount(size_t ItemSize);
 	};
 
@@ -59,8 +57,8 @@ namespace OldPack
 
 	struct FPackage
 	{
-		std::string Name;		// "/Game/Folder/Asset"
-		std::string Chunk;		// name of its chunk file
+		std::string Name;
+		std::string Chunk;
 		FBytes Data;
 		std::vector<std::string> Names;
 		std::vector<uint64_t> Imports;
@@ -71,10 +69,8 @@ namespace OldPack
 		int32_t MainExport() const;
 		std::string AssetName() const;
 
-		// Position after the tagged properties that start at Offset; 0 when they can't be read.
 		size_t SkipProperties(size_t Offset, size_t End) const;
 
-		// The value of a tagged property of an export; false when the export doesn't have it.
 		bool FindProperty(const FExport& Export, const std::string& Property, FCursor& OutValue) const;
 
 	private:
@@ -83,7 +79,7 @@ namespace OldPack
 
 	struct FMeshMaterial
 	{
-		int32_t Object = 0;		// package index: < 0 import, > 0 export
+		int32_t Object = 0;
 		std::string Slot;
 	};
 
@@ -98,7 +94,7 @@ namespace OldPack
 
 	struct FInfluence
 	{
-		uint16_t Bone = 0;		// index in FMesh::Bones
+		uint16_t Bone = 0;
 		float Weight = 0.f;
 	};
 
@@ -123,7 +119,7 @@ namespace OldPack
 		float TangentY[3];
 		float TangentZ[3];
 		float UVs[8][2];
-		uint8_t Color[4];		// blue, green, red, alpha
+		uint8_t Color[4];
 	};
 
 	struct FMesh
@@ -150,24 +146,19 @@ namespace OldPack
 	class FPack
 	{
 	public:
-		// Loads a whole chunk by the name of its file: the 24 hex digits of its id.
 		typedef std::function<bool(const std::string& Chunk, FBytes& Out)> FReadFunc;
-		// CityHash64
 		typedef std::function<uint64_t(const char* Data, uint32_t Size)> FHashFunc;
 
-		// Chunks: the file names in retoc's "chunks" folder.
 		bool Open(const std::vector<std::string>& Chunks, FReadFunc InRead, FHashFunc InHash, std::string& OutError);
 
 		const std::vector<FPackage>& GetPackages() const { return Packages; }
 		const FPackage* FindPackage(const std::string& Name) const;
 
-		// Package path ("/Game/Folder/Asset") of a package import, "" for script objects and unknown ones.
 		std::string ResolveImport(const FPackage& Package, uint64_t Import);
 
 		static bool IsScriptImport(uint64_t Import) { return (Import >> 62) == 1; }
 		static uint64_t ImportHash(uint64_t Import) { return Import & ~(3ull << 62); }
 
-		// Hash of an object path such as "/Script/Engine.Texture2D"; case doesn't matter.
 		uint64_t HashPath(const std::string& Path) const;
 
 		bool ReadMesh(const FPackage& Package, FMesh& Out, std::string& OutError) const;

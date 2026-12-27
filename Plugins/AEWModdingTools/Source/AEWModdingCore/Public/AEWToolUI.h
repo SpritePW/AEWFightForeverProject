@@ -21,11 +21,8 @@ namespace AEWToolUI
 
 	AEWMODDINGCORE_API TSharedRef<SWidget> MakeTextField(FString* Target, const FText& Hint);
 
-	// The chunk a mod is packed in: a number (0 = automatic) or one of the mods there are. LabelPackage: its label, empty when not known yet.
-	// A label that is made already gets the chunk right away; else the number waits in Target for when it is made.
 	AEWMODDINGCORE_API TSharedRef<SWidget> MakeChunkField(int32* Target, TFunction<FString()> LabelPackage);
 
-	// "Packaging", the same in every tool: right above its settings.
 	AEWMODDINGCORE_API TSharedRef<SWidget> MakePackagingSection(int32* Chunk, TFunction<FString()> LabelPackage);
 
 	AEWMODDINGCORE_API TSharedRef<SWidget> MakeSettingsView(UObject* Settings);

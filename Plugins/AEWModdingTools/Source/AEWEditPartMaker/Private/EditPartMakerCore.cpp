@@ -90,8 +90,6 @@ namespace
 		return AEWTables::UnlockRowName(UnlockID);
 	}
 
-	// The combined tables keep a copy of the rows of their parents, which doesn't follow changes made here.
-	// They are built again on every load, so there is nothing to save.
 	void RefreshCombinedTables(const FEditPartMakerTables& Tables)
 	{
 		for (UDataTable* Table : { Tables.PartsList, Tables.BaseUnlock })
@@ -106,7 +104,6 @@ namespace
 		}
 	}
 
-	// "Name" of a category struct: (Name="WrestlerBody")
 	FString CategoryName(const FString& Text)
 	{
 		FString Name;
@@ -121,7 +118,6 @@ namespace
 		return Text == TEXT("None") ? FString() : Text;
 	}
 
-	// The label the part is packaged with. Parts of the Essential Mods have one of their own.
 	FString FindLabel(const FEditPartMakerTables& Tables, FName Row, const FString& PartPackage)
 	{
 		const FString Owner = AEWOwnership::GetSetOwner(Tables.Parts->GetPathName(), Row);
@@ -420,7 +416,6 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 
 	const UScriptStruct* PartsStruct = Tables.Parts->GetRowStruct();
 	const UScriptStruct* UnlockStruct = Tables.Unlock->GetRowStruct();
-	// A part that exists keeps its asset and label, also when its mesh is in another folder.
 	const FString OldPackage = R.bOverwrite ? GetPartPackage(Tables, FName(*R.RowName)) : FString();
 	const bool bKeepAsset = !OldPackage.IsEmpty() && FPackageName::GetShortName(OldPackage) == R.WAName && FPackageName::DoesPackageExist(OldPackage);
 	const FString WAPackageName = bKeepAsset ? OldPackage : MeshFolder(Mesh) / R.WAName;
@@ -670,7 +665,6 @@ void EditPartMaker::PlanDelete(const FEditPartMakerTables& Tables, const TArray<
 	const FString ImportRoot = GetDefault<UEditPartMakerSettings>()->ImportFolder.Path + TEXT("/");
 	const UScriptStruct* Struct = Tables.Parts->GetRowStruct();
 
-	// Folders and unlock items that other parts still need.
 	TSet<FString> UsedFolders;
 	TSet<int64> UsedUnlocks;
 	for (const TPair<FName, uint8*>& Pair : Tables.Parts->GetRowMap())
@@ -759,7 +753,6 @@ bool EditPartMaker::DeleteParts(const FEditPartMakerTables& Tables, const FPartD
 	Progress.MakeDialog();
 	Progress.EnterProgressFrame(1.f);
 
-	// The assets first: when one can't be deleted, its row stays and it can be tried again.
 	IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
 	TArray<UObject*> Objects;
 	for (const FString& Package : Plan.Packages)

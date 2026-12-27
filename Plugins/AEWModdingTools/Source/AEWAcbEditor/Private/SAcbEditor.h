@@ -123,7 +123,7 @@ private:
 		bool bByName = false;
 		bool operator==(const FGameCue& Other) const { return Name == Other.Name && bByName == Other.bByName; }
 	};
-	TArray<FGameCue> GameCues;		// what each cue row gets its settings from
+	TArray<FGameCue> GameCues;
 	TArray<TSharedPtr<FAcbCueTemplate>> CueTemplates;
 	TSharedPtr<SVerticalBox> CueRowsBox;
 	TSharedPtr<STextComboBox> PresetCombo;
@@ -131,14 +131,13 @@ private:
 	bool bRefreshingPresets = false;
 	bool bLoopNewTrack = true;
 
-	// The song of the selected cue, as the jukebox shows it.
 	enum class EJukebox : uint8 { None, NotListed, Planned, Listed, GameRow };
 	struct FJukebox
 	{
 		EJukebox Kind = EJukebox::None;
 		FString Cue;
-		int32 Planned = INDEX_NONE;		// in PendingRows
-		FName Row;						// in the tables
+		int32 Planned = INDEX_NONE;
+		FName Row;
 		TMap<FName, FString> Values;
 		TMap<FName, FString> Automatic;
 	};
@@ -208,6 +207,6 @@ private:
 
 	uint64 CachedEstimate = 0;
 	FString ImportFolder;
-	int32 ChunkId = 0;		// of the sheet's label, 0 = automatic
+	int32 ChunkId = 0;
 	FString LogText;
 };

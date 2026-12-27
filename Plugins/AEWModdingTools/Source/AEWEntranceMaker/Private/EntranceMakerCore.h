@@ -17,7 +17,7 @@ struct FEntranceRequest
 	FVector Location = FVector(2437.f, 0.f, 87.f);
 	float Yaw = 180.f;
 	FString TemplateSequence;
-	int32 ChunkID = 0;		// 0 = automatic
+	int32 ChunkID = 0;
 	bool bOverwrite = false;
 };
 
