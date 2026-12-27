@@ -108,6 +108,40 @@ namespace AEWPackaging
 	}
 
 	static const int32 EssentialPriority = 20;
+	static const int32 ModPriority = 10;
+	static const int32 UncookedPriority = 0;
+
+	bool MatchCookPriority(UPrimaryAssetLabel* Label)
+	{
+		const FString Package = Label ? Label->GetOutermost()->GetName() : FString();
+		if (!Label || Package == FPackageName::ObjectPathToPackageName(Settings()->DataTablesLabel))
+		{
+			return false;
+		}
+		const bool bUncooked = Label->Rules.CookRule == EPrimaryAssetCookRule::NeverCook || Label->Rules.CookRule == EPrimaryAssetCookRule::DevelopmentCook;
+		const bool bFixedEssential = !Label->Rules.bApplyRecursively && IsEssentialLabel(Package);
+		int32 Want = Label->Rules.Priority;
+		if (bUncooked && !bFixedEssential)
+		{
+			Want = UncookedPriority;
+		}
+		else if (Want == UncookedPriority)
+		{
+			Want = bFixedEssential ? EssentialPriority : ModPriority;
+		}
+		if (Label->Rules.Priority == Want)
+		{
+			return false;
+		}
+		Label->Rules.Priority = Want;
+		return true;
+	}
+
+	void SetLabelCooked(UPrimaryAssetLabel* Label, bool bCook)
+	{
+		Label->Rules.CookRule = bCook ? EPrimaryAssetCookRule::AlwaysCook : EPrimaryAssetCookRule::DevelopmentCook;
+		MatchCookPriority(Label);
+	}
 
 	void AddToEssentials(const FString& LabelPackage, const TArray<UObject*>& Assets, TArray<UPackage*>& ToSave, TArray<FString>* Log)
 	{
@@ -379,7 +413,8 @@ namespace AEWPackaging
 			Label->Rules.CookRule = EPrimaryAssetCookRule::AlwaysCook;
 		}
 		Label->Rules.bApplyRecursively = bRecursive;
-		Label->Rules.Priority = 10;
+		Label->Rules.Priority = ModPriority;
+		MatchCookPriority(Label);
 		Label->bLabelAssetsInMyDirectory = bLabelDirectory;
 		int32 Added = 0;
 		for (UObject* Object : Assets)
@@ -1067,10 +1102,18 @@ namespace AEWPackaging
 				Relaxed.Add(Label->GetOutermost());
 				RelaxedNames.Add(A.AssetName.ToString());
 			}
+			if (Label && A.PackageName.ToString().StartsWith(TEXT("/Game/")) && MatchCookPriority(Label))
+			{
+				Label->MarkPackageDirty();
+				Relaxed.AddUnique(Label->GetOutermost());
+			}
 		}
 		if (Relaxed.Num() > 0)
 		{
 			UEditorLoadingAndSavingUtils::SavePackages(Relaxed, false);
+		}
+		if (RelaxedNames.Num() > 0)
+		{
 			AddSection(Log, TEXT("Unticked labels changed from Never Cook to Development Cook:"), RelaxedNames);
 		}
 		for (const FAssetData& A : Labels)

@@ -66,7 +66,7 @@ static void SetCooked(const TArray<UPrimaryAssetLabel*>& Labels, bool bCook)
 			continue;
 		}
 		Label->Modify();
-		Label->Rules.CookRule = bCook ? EPrimaryAssetCookRule::AlwaysCook : EPrimaryAssetCookRule::DevelopmentCook;
+		AEWPackaging::SetLabelCooked(Label, bCook);
 		Label->MarkPackageDirty();
 		ToSave.AddUnique(Label->GetOutermost());
 	}

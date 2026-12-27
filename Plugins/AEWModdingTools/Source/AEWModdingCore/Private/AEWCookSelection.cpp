@@ -165,7 +165,7 @@ namespace AEWPackaging
 				continue;
 			}
 			C.Label->Modify();
-			C.Label->Rules.CookRule = C.bCook ? EPrimaryAssetCookRule::AlwaysCook : EPrimaryAssetCookRule::DevelopmentCook;
+			AEWPackaging::SetLabelCooked(C.Label, C.bCook);
 			C.Label->MarkPackageDirty();
 			ToSave.Add(C.Label->GetOutermost());
 			(C.bCook ? On : Off).Add(C.Name);

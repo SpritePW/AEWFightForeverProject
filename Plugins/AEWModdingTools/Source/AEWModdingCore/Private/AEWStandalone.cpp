@@ -59,6 +59,7 @@ namespace AEWStandalone
 			TStrongObjectPtr<UPrimaryAssetLabel> Label;
 			FString Package;
 			EPrimaryAssetCookRule Rule = EPrimaryAssetCookRule::Unknown;
+			int32 Priority = 0;
 			bool bTables = false;
 		};
 
@@ -371,9 +372,16 @@ namespace AEWStandalone
 					const bool bCook = Snap.bTables ? Pass->bTables : Cook.Contains(Snap.Package);
 					Want = bCook ? EPrimaryAssetCookRule::AlwaysCook : EPrimaryAssetCookRule::DevelopmentCook;
 				}
-				if (Label->Rules.CookRule != Want)
+				const EPrimaryAssetCookRule OldRule = Label->Rules.CookRule;
+				const int32 OldPriority = Label->Rules.Priority;
+				Label->Rules.CookRule = Want;
+				Label->Rules.Priority = Snap.Priority;
+				if (Pass)
 				{
-					Label->Rules.CookRule = Want;
+					AEWPackaging::MatchCookPriority(Label);
+				}
+				if (Label->Rules.CookRule != OldRule || Label->Rules.Priority != OldPriority)
+				{
 					Label->MarkPackageDirty();
 				}
 			}
@@ -1107,6 +1115,7 @@ namespace AEWStandalone
 				Snap.Label.Reset(Label);
 				Snap.Package = M.Label;
 				Snap.Rule = Label->Rules.CookRule;
+				Snap.Priority = Label->Rules.Priority;
 			}
 		}
 		const FString TableLabel = AEWOwnership::NormalizeLabel(AEWPackaging::Settings()->DataTablesLabel);
@@ -1119,6 +1128,7 @@ namespace AEWStandalone
 				Snap.Label.Reset(Label);
 				Snap.Package = TableLabel;
 				Snap.Rule = Label->Rules.CookRule;
+				Snap.Priority = Label->Rules.Priority;
 				Snap.bTables = true;
 				for (const TSoftObjectPtr<UObject>& Soft : Label->ExplicitAssets)
 				{

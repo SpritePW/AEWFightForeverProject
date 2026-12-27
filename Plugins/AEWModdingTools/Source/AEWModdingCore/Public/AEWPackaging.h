@@ -68,6 +68,10 @@ namespace AEWPackaging
 
 	AEWMODDINGCORE_API bool SetLabelChunk(UPrimaryAssetLabel* Label, int32 ChunkId, TArray<FString>* Log = nullptr);
 
+	AEWMODDINGCORE_API void SetLabelCooked(UPrimaryAssetLabel* Label, bool bCook);
+
+	AEWMODDINGCORE_API bool MatchCookPriority(UPrimaryAssetLabel* Label);
+
 	AEWMODDINGCORE_API FSimpleMulticastDelegate& OnChunksChanged();
 
 	AEWMODDINGCORE_API UPrimaryAssetLabel* UpdateLabel(const FString& LabelPackage, int32 ChunkId, const TArray<UObject*>& Assets,
