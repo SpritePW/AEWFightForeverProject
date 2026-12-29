@@ -1,4 +1,5 @@
 #include "AEWPackaging.h"
+#include "AEWTableUtils.h"
 #include "AssetRegistryModule.h"
 #include "Engine/AssetManager.h"
 #include "Engine/AssetManagerSettings.h"
@@ -13,21 +14,8 @@
 
 namespace AEWChunkCleanup
 {
-	static FString NormDir(FString D)
-	{
-		D.TrimStartAndEndInline();
-		D.ReplaceInline(TEXT("\\"), TEXT("/"));
-		while (D.EndsWith(TEXT("/")))
-		{
-			D.LeftChopInline(1);
-		}
-		return D;
-	}
-
-	static bool IsUnder(const FString& Path, const FString& Dir)
-	{
-		return Path == Dir || Path.StartsWith(Dir + TEXT("/"));
-	}
+	using AEWPaths::IsUnder;
+	using AEWPaths::NormDir;
 
 	static bool IsCookedGamePackage(const FString& PackageName)
 	{

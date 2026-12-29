@@ -41,21 +41,6 @@ namespace
 		return Value.FindLastChar(TEXT(':'), Index) ? Value.Mid(Index + 1) : Value;
 	}
 
-	FString Quote(const FString& In)
-	{
-		return AEWTables::Escape(In);
-	}
-
-	UDataTable* LoadTable(const FSoftObjectPath& Path)
-	{
-		return AEWTables::Load(Path);
-	}
-
-	TArray<UDataTable*> GetCompositeParents(UDataTable* Table)
-	{
-		return AEWTables::GetParents(Table);
-	}
-
 	template <typename FuncType>
 	void ForEachRow(std::initializer_list<const UDataTable*> TableList, FuncType Fn)
 	{
@@ -86,11 +71,6 @@ namespace
 		return Mesh ? FPackageName::GetLongPackagePath(Mesh->GetOutermost()->GetName()) : FString();
 	}
 
-	FName UnlockRowName(int32 UnlockID)
-	{
-		return AEWTables::UnlockRowName(UnlockID);
-	}
-
 	void RefreshCombinedTables(const FEditPartMakerTables& Tables)
 	{
 		for (UDataTable* Table : { Tables.PartsList, Tables.BaseUnlock })
@@ -110,13 +90,6 @@ namespace
 		FString Name;
 		FString Rest;
 		return Text.Split(TEXT("Name=\""), nullptr, &Rest) && Rest.Split(TEXT("\""), &Name, nullptr) ? Name : FString();
-	}
-
-	FString ObjectPathOf(FString Text)
-	{
-		Text.ReplaceInline(TEXT("\""), TEXT(""));
-		Text = FPackageName::ExportTextPathToObjectPath(Text);
-		return Text == TEXT("None") ? FString() : Text;
 	}
 
 	FString FindLabel(const FEditPartMakerTables& Tables, FName Row, const FString& PartPackage)
@@ -161,11 +134,11 @@ FEditPartMakerTables EditPartMaker::LoadTables(TArray<FString>& OutErrors)
 {
 	const UEditPartMakerSettings* Settings = GetDefault<UEditPartMakerSettings>();
 	FEditPartMakerTables Tables;
-	Tables.Parts = LoadTable(Settings->PartsTable);
-	Tables.PartsList = LoadTable(Settings->PartsListTable);
-	Tables.Unlock = LoadTable(Settings->UnlockTable);
-	Tables.BaseUnlock = LoadTable(Settings->BaseUnlockTable);
-	Tables.Category = LoadTable(Settings->CategoryTable);
+	Tables.Parts = AEWTables::Load(Settings->PartsTable);
+	Tables.PartsList = AEWTables::Load(Settings->PartsListTable);
+	Tables.Unlock = AEWTables::Load(Settings->UnlockTable);
+	Tables.BaseUnlock = AEWTables::Load(Settings->BaseUnlockTable);
+	Tables.Category = AEWTables::Load(Settings->CategoryTable);
 
 	auto Check = [&OutErrors](const UDataTable* Table, const FSoftObjectPath& Path, const TCHAR* What)
 	{
@@ -346,7 +319,7 @@ void EditPartMaker::Validate(const FEditPartMakerTables& Tables, const FPartRequ
 
 	if (R.UnlockID < Settings->FirstUnlockID || R.UnlockID > Settings->LastUnlockID)
 		Warnings.Add(FString::Printf(TEXT("Unlock ID %d is outside the custom range %d-%d."), R.UnlockID, Settings->FirstUnlockID, Settings->LastUnlockID));
-	const FName UnlockRow = UnlockRowName(R.UnlockID);
+	const FName UnlockRow = AEWTables::UnlockRowName(R.UnlockID);
 	bool bVanillaUnlock = false;
 	ForEachRow({ Tables.BaseUnlock }, [&](const UDataTable*, FName RowName, const uint8* RowPtr, const UScriptStruct* Struct)
 	{
@@ -371,9 +344,9 @@ void EditPartMaker::Validate(const FEditPartMakerTables& Tables, const FPartRequ
 	if (R.Slot == TEXT("Suits") && (R.WACategory.IsEmpty() || R.WACategory == TEXT("None")))
 		Warnings.Add(TEXT("Suit with category None: the body won't be masked."));
 
-	if (Tables.PartsList && !GetCompositeParents(Tables.PartsList).Contains(Tables.Parts))
+	if (Tables.PartsList && !AEWTables::GetParents(Tables.PartsList).Contains(Tables.Parts))
 		Errors.Add(FString::Printf(TEXT("%s is not a parent of %s; the game won't see the row."), *Tables.Parts->GetName(), *Tables.PartsList->GetName()));
-	if (Tables.BaseUnlock && !GetCompositeParents(Tables.BaseUnlock).Contains(Tables.Unlock))
+	if (Tables.BaseUnlock && !AEWTables::GetParents(Tables.BaseUnlock).Contains(Tables.Unlock))
 		Warnings.Add(FString::Printf(TEXT("%s is not a parent of %s - the unlock row would be ignored."), *Tables.Unlock->GetName(), *Tables.BaseUnlock->GetName()));
 
 	if (Mesh)
@@ -439,13 +412,13 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 	const FFieldValue PartsValues[] = {
 		{ TEXT("UnlockItemId"), FString::FromInt(R.UnlockID) },
 		{ TEXT("PartsID"), FString::FromInt(R.PartsID) },
-		{ TEXT("Label"), FString::Printf(TEXT("INVTEXT(\"%s\")"), *Quote(R.Label)) },
+		{ TEXT("Label"), AEWTables::InvText(R.Label) },
 		{ TEXT("EditSlot"), R.Slot },
 		{ TEXT("Asset"), WAObjectPath },
 		{ TEXT("AttireTypeCondition"), R.Attire },
 		{ TEXT("GenderCondition"), R.Gender },
 		{ TEXT("FaceTypeCondition"), R.FaceType },
-		{ TEXT("CommpatiablePartsCategory"), FString::Printf(TEXT("(Name=\"%s\")"), *Quote(R.CompatibleCategory.IsEmpty() ? FString(TEXT("---")) : R.CompatibleCategory)) },
+		{ TEXT("CommpatiablePartsCategory"), FString::Printf(TEXT("(Name=\"%s\")"), *AEWTables::Escape(R.CompatibleCategory.IsEmpty() ? FString(TEXT("---")) : R.CompatibleCategory)) },
 		{ TEXT("ThumbnailTexture"), Thumb },
 	};
 	for (const FFieldValue& Value : PartsValues)
@@ -454,7 +427,7 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 	}
 
 	FRowBuffer UnlockRow(UnlockStruct);
-	const uint8* Template = OldUnlockID > 0 ? Tables.Unlock->FindRowUnchecked(UnlockRowName(static_cast<int32>(OldUnlockID))) : nullptr;
+	const uint8* Template = OldUnlockID > 0 ? Tables.Unlock->FindRowUnchecked(AEWTables::UnlockRowName(static_cast<int32>(OldUnlockID))) : nullptr;
 	if (!Template && Tables.BaseUnlock && Tables.BaseUnlock->GetRowStruct() == UnlockStruct)
 	{
 		Template = Tables.BaseUnlock->FindRowUnchecked(Settings->UnlockTemplateRow);
@@ -481,8 +454,8 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 		{ TEXT("UnlockCategory"), TEXT("WrestlerParts") },
 		{ TEXT("DefaultUnlocked"), TEXT("True") },
 		{ TEXT("ThumbnailsAssetPath"), Thumb },
-		{ TEXT("DisplayText"), FString::Printf(TEXT("INVTEXT(\"%s\")"), *Quote(R.Label)) },
-		{ TEXT("DetailCategoryText"), FString::Printf(TEXT("INVTEXT(\"%s\")"), *Quote(R.Slot.ToUpper())) },
+		{ TEXT("DisplayText"), AEWTables::InvText(R.Label) },
+		{ TEXT("DetailCategoryText"), AEWTables::InvText(R.Slot.ToUpper()) },
 	};
 	for (const FFieldValue& Value : UnlockValues)
 	{
@@ -526,7 +499,7 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 	WA->Modify();
 	if (!SetByText(WAClass, WA, TEXT("SkeletalMesh"), Mesh->GetPathName(), Err)) Log.Add(TEXT("ERROR: ") + Err);
 	const FString WACategory = R.WACategory.IsEmpty() ? FString(TEXT("None")) : R.WACategory;
-	if (!SetByText(WAClass, WA, TEXT("Category"), FString::Printf(TEXT("(Name=\"%s\")"), *Quote(WACategory)), Err)) Log.Add(TEXT("warning: ") + Err);
+	if (!SetByText(WAClass, WA, TEXT("Category"), FString::Printf(TEXT("(Name=\"%s\")"), *AEWTables::Escape(WACategory)), Err)) Log.Add(TEXT("warning: ") + Err);
 	WA->PostEditChange();
 	WA->MarkPackageDirty();
 	Log.Add(FString::Printf(TEXT("WA %s: SkeletalMesh=%s, Category=%s"), *R.WAName, *Mesh->GetName(), *WACategory));
@@ -543,15 +516,15 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 			int64 Value = 0;
 			bUsed |= GetInt(Struct, Row, TEXT("UnlockItemId"), Value) && Value == OldUnlockID;
 		});
-		const FName OldRow = UnlockRowName(static_cast<int32>(OldUnlockID));
+		const FName OldRow = AEWTables::UnlockRowName(static_cast<int32>(OldUnlockID));
 		if (!bUsed && Tables.Unlock->GetRowMap().Contains(OldRow) && FDataTableEditorUtils::RemoveRow(Tables.Unlock, OldRow))
 		{
 			AEWOwnership::ClearOwner(Tables.Unlock->GetPathName(), OldRow, false);
 			Log.Add(FString::Printf(TEXT("%s: removed row %s, the old unlock ID"), *Tables.Unlock->GetName(), *OldRow.ToString()));
 		}
 	}
-	ReplaceRow(Tables.Unlock, UnlockRowName(R.UnlockID), UnlockRow);
-	Log.Add(FString::Printf(TEXT("%s: row %s (default unlocked)"), *Tables.Unlock->GetName(), *UnlockRowName(R.UnlockID).ToString()));
+	ReplaceRow(Tables.Unlock, AEWTables::UnlockRowName(R.UnlockID), UnlockRow);
+	Log.Add(FString::Printf(TEXT("%s: row %s (default unlocked)"), *Tables.Unlock->GetName(), *AEWTables::UnlockRowName(R.UnlockID).ToString()));
 	RefreshCombinedTables(Tables);
 
 	TArray<UPackage*> Packages = { WA->GetOutermost(), Tables.Parts->GetOutermost(), Tables.Unlock->GetOutermost() };
@@ -569,8 +542,8 @@ bool EditPartMaker::MakePart(const FEditPartMakerTables& Tables, const FPartRequ
 			AEWPackaging::UpdateLabel(LabelPackage, PartChunk, { WA, Mesh }, true, true, Packages, &Log);
 		}
 		AEWOwnership::SetOwner(Tables.Parts, FName(*R.RowName), LabelPackage, false);
-		AEWOwnership::SetOwner(Tables.Unlock, UnlockRowName(R.UnlockID), LabelPackage, true);
-		Log.Add(FString::Printf(TEXT("rows %s and %s owned by %s"), *R.RowName, *UnlockRowName(R.UnlockID).ToString(), *AEWOwnership::ModName(LabelPackage)));
+		AEWOwnership::SetOwner(Tables.Unlock, AEWTables::UnlockRowName(R.UnlockID), LabelPackage, true);
+		Log.Add(FString::Printf(TEXT("rows %s and %s owned by %s"), *R.RowName, *AEWTables::UnlockRowName(R.UnlockID).ToString(), *AEWOwnership::ModName(LabelPackage)));
 		AEWPackaging::LabelSharedTables({ Tables.Parts, Tables.PartsList, Tables.Unlock, Tables.BaseUnlock }, Packages, &Log);
 	}
 
@@ -591,10 +564,38 @@ FString EditPartMaker::GetPartPackage(const FEditPartMakerTables& Tables, FName 
 	{
 		return FString();
 	}
-	FString Path = GetAsText(Tables.Parts->GetRowStruct(), Data, TEXT("Asset"));
-	Path.ReplaceInline(TEXT("\""), TEXT(""));
-	const FString Package = FPackageName::ObjectPathToPackageName(Path);
+	const FString Package = FPackageName::ObjectPathToPackageName(AEWTables::GetPath(Tables.Parts->GetRowStruct(), Data, TEXT("Asset")));
 	return Package.StartsWith(TEXT("/Game/")) ? Package : FString();
+}
+
+FName EditPartMaker::PartsAssetClass()
+{
+	const UClass* Class = FindWAClass();
+	return Class ? Class->GetFName() : NAME_None;
+}
+
+FName EditPartMaker::FindPart(const FEditPartMakerTables& Tables, FName Package)
+{
+	if (!Tables.IsUsable())
+	{
+		return NAME_None;
+	}
+	TArray<FName> Users;
+	FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get().GetReferencers(Package, Users);
+	FName User;
+	for (const TPair<FName, uint8*>& Pair : Tables.Parts->GetRowMap())
+	{
+		const FName Asset(*GetPartPackage(Tables, Pair.Key));
+		if (Asset == Package)
+		{
+			return Pair.Key;
+		}
+		if (User.IsNone() && !Asset.IsNone() && Users.Contains(Asset))
+		{
+			User = Pair.Key;
+		}
+	}
+	return User;
 }
 
 FString EditPartMaker::LabelFor(const FEditPartMakerTables& Tables, const FPartRequest& R)
@@ -634,7 +635,7 @@ bool EditPartMaker::ReadPart(const FEditPartMakerTables& Tables, FName Row, FPar
 	R.Attire = ShortEnum(GetAsText(Struct, Data, TEXT("AttireTypeCondition")));
 	R.Gender = ShortEnum(GetAsText(Struct, Data, TEXT("GenderCondition")));
 	R.FaceType = ShortEnum(GetAsText(Struct, Data, TEXT("FaceTypeCondition")));
-	R.ThumbnailPath = ObjectPathOf(GetAsText(Struct, Data, TEXT("ThumbnailTexture")));
+	R.ThumbnailPath = AEWTables::GetPath(Struct, Data, TEXT("ThumbnailTexture"));
 	const FString Compatible = CategoryName(GetAsText(Struct, Data, TEXT("CommpatiablePartsCategory")));
 	R.CompatibleCategory = Compatible.IsEmpty() ? FString(TEXT("---")) : Compatible;
 	R.WACategory = TEXT("None");
@@ -652,7 +653,7 @@ bool EditPartMaker::ReadPart(const FEditPartMakerTables& Tables, FName Row, FPar
 	{
 		R.WACategory = Category;
 	}
-	const FString MeshPath = ObjectPathOf(GetAsText(WA->GetClass(), WA, TEXT("SkeletalMesh")));
+	const FString MeshPath = AEWTables::GetPath(WA->GetClass(), WA, TEXT("SkeletalMesh"));
 	if (!MeshPath.IsEmpty())
 	{
 		R.Mesh = LoadObject<USkeletalMesh>(nullptr, *MeshPath);
@@ -715,7 +716,7 @@ void EditPartMaker::PlanDelete(const FEditPartMakerTables& Tables, const TArray<
 		int64 Unlock = 0;
 		if (GetInt(Struct, Data, TEXT("UnlockItemId"), Unlock) && !UsedUnlocks.Contains(Unlock))
 		{
-			const FName UnlockRow = UnlockRowName(static_cast<int32>(Unlock));
+			const FName UnlockRow = AEWTables::UnlockRowName(static_cast<int32>(Unlock));
 			if (Tables.Unlock->GetRowMap().Contains(UnlockRow))
 			{
 				Plan.UnlockRows.AddUnique(UnlockRow);

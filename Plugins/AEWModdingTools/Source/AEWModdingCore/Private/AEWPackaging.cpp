@@ -67,16 +67,8 @@ namespace AEWPackaging
 		Log.Add(NameList(Names));
 	}
 
-	static FString NormDir(FString D)
-	{
-		D.TrimStartAndEndInline();
-		D.ReplaceInline(TEXT("\\"), TEXT("/"));
-		while (D.EndsWith(TEXT("/")))
-		{
-			D.LeftChopInline(1);
-		}
-		return D;
-	}
+	using AEWPaths::IsUnder;
+	using AEWPaths::NormDir;
 
 	const UAEWModdingSettings* Settings()
 	{
@@ -889,11 +881,6 @@ namespace AEWPackaging
 		return All.Num();
 	}
 
-	static bool IsUnder(const FString& Path, const FString& Dir)
-	{
-		return Path == Dir || Path.StartsWith(Dir + TEXT("/"));
-	}
-
 	bool AllowCooking(const FString& PackageName, TArray<FString>* Log)
 	{
 		UProjectPackagingSettings* PS = GetMutableDefault<UProjectPackagingSettings>();
@@ -1199,6 +1186,13 @@ namespace AEWPackaging
 			{
 				NewList.Add(D);
 			}
+		}
+		const FString Sounds = TEXT("/CriWare");
+		if (FPackageName::MountPointExists(Sounds + TEXT("/")) && !NewList.ContainsByPredicate([&Sounds](const FDirectoryPath& D) { return NormDir(D.Path) == Sounds; }))
+		{
+			FDirectoryPath Path;
+			Path.Path = Sounds;
+			NewList.Add(Path);
 		}
 		for (const FString& D : Never)
 		{

@@ -20,6 +20,7 @@
 #include "ToolMenus.h"
 #include "AEWPackaging.h"
 #include "AEWTableUtils.h"
+#include "AEWToolUI.h"
 #include "Widgets/Docking/SDockTab.h"
 #include "SAcbEditor.h"
 
@@ -194,27 +195,18 @@ private:
 	void AddImportHereEntry(FToolMenuSection& Section, const FString& Folder)
 	{
 		Section.AddMenuEntry("AEWAcbImportHere",
-			LOCTEXT("ImportHereLabel", "Import cue sheet here (ACB Editor)..."),
+			LOCTEXT("ImportHereLabel", "Import cue sheet here..."),
 			FText::Format(LOCTEXT("ImportHereTip", "Import into {0}."),
 				FText::FromString(Folder)),
 			FSlateIcon(),
 			FUIAction(FExecuteAction::CreateLambda([this, Folder]() { ImportIntoFolder(Folder); })));
 	}
 
-	void OpenWith(const FString& AcbPath, const FString& CueSheetFolder)
-	{
-		FGlobalTabmanager::Get()->TryInvokeTab(AcbEditorTabName);
-		if (TSharedPtr<SAcbEditor> Panel = Panel_.Pin())
-		{
-			Panel->OpenFile(AcbPath, FString(), CueSheetFolder);
-		}
-	}
-
 	void RegisterMenus()
 	{
 		FToolMenuOwnerScoped OwnerScoped(this);
 
-		AEWMenus::AddEntry(FString(), AEWMenus::ToolsSection(), 2, "OpenAEWAcbEditor",
+		AEWMenus::AddEntry(FString(), AEWMenus::ToolsSection(), 4, "OpenAEWAcbEditor",
 			LOCTEXT("OpenLabel", "ACB Editor"),
 			LOCTEXT("OpenTip", "Edit and import ACB/AWB cue sheets"),
 			FUIAction(FExecuteAction::CreateLambda([]() { FGlobalTabmanager::Get()->TryInvokeTab(AcbEditorTabName); })));
@@ -258,53 +250,8 @@ private:
 			}));
 		}
 
-		if (UToolMenu* AssetMenu = UToolMenus::Get()->ExtendMenu("ContentBrowser.AssetContextMenu.SoundAtomCueSheet"))
-		{
-			FToolMenuSection& Section = AssetMenu->FindOrAddSection("GetAssetActions");
-			Section.AddDynamicEntry("AEWEditAcb", FNewToolMenuSectionDelegate::CreateLambda([this](FToolMenuSection& InSection)
-			{
-				const UContentBrowserAssetContextMenuContext* Context = InSection.FindContext<UContentBrowserAssetContextMenuContext>();
-				if (!Context)
-				{
-					return;
-				}
-				FString SourceFile;
-				FString SheetFolder;
-				FString SheetPackage;
-				for (const TWeakObjectPtr<UObject>& Object : Context->SelectedObjects)
-				{
-					if (USoundAtomCueSheet* Sheet = Cast<USoundAtomCueSheet>(Object.Get()))
-					{
-						if (Sheet->AssetImportData)
-						{
-							SourceFile = Sheet->AssetImportData->GetFirstFilename();
-						}
-						SheetPackage = Sheet->GetOutermost()->GetName();
-						SheetFolder = FPackageName::GetLongPackagePath(SheetPackage);
-						break;
-					}
-				}
-				if (SheetPackage.IsEmpty())
-				{
-					return;
-				}
-				if (SourceFile.IsEmpty())
-				{
-					return;
-				}
-				InSection.AddMenuEntry("AEWEditAcb",
-					LOCTEXT("EditAcbLabel", "Edit in ACB Editor..."),
-					FText::Format(LOCTEXT("EditAcbTip", "Open {0} in the ACB Editor"), FText::FromString(SourceFile)),
-					FSlateIcon(),
-					FUIAction(FExecuteAction::CreateLambda([this, SourceFile, SheetFolder]()
-					{
-						if (FPaths::FileExists(SourceFile))
-						{
-							OpenWith(SourceFile, SheetFolder);
-						}
-					})));
-			}));
-		}
+		AEWToolUI::AddAssetEntry({ TEXT("SoundAtomCueSheet") }, "AEWEditAcb", LOCTEXT("EditAcbLabel", "Edit in ACB Editor"),
+			LOCTEXT("EditAcbTip", "Edit the cues of this cue sheet."), nullptr, [this](const FAssetData& Asset) { AEWToolUI::EditIn(AcbEditorTabName, Panel_, Asset); });
 	}
 
 	TWeakPtr<SAcbEditor> Panel_;

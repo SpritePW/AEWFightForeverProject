@@ -23,6 +23,8 @@ public:
 
 	void OpenFile(const FString& AcbPath, const FString& AwbPath = FString(), const FString& CueSheetFolder = FString());
 
+	void EditAsset(const struct FAssetData& Asset);
+
 	void OpenForImportFolder(const FString& ContentFolder);
 	void SetImportFolder(const FString& ContentFolder);
 	void AddLogLines(const TArray<FString>& Lines);
@@ -33,7 +35,6 @@ private:
 	void OnNewClicked();
 	void AttachTemplate();
 	void OnSaveClicked(bool bImport);
-	void OpenSettings();
 	bool PickCueSheetFolder(FString& OutFolder);
 
 	void AddTrack();
@@ -97,10 +98,6 @@ private:
 	void AddLog(const FString& Line);
 	bool Report(bool bOk, const FString& Message);
 
-	TSharedRef<SWidget> MakeRow(const FText& Label, TSharedRef<SWidget> Content, const FText& Tooltip = FText::GetEmpty());
-	TSharedRef<SWidget> MakeSection(const FText& Title, TSharedRef<SWidget> Content, bool bCollapsed = false);
-	TSharedRef<SWidget> MakeTextField(FString* Target, const FText& Hint);
-	TSharedRef<SWidget> MakeSettingsView();
 	TSharedRef<STextComboBox> MakeCategoryCombo(FString* Target, TSharedPtr<FAcbCueTemplate> Owner = nullptr);
 	TSharedRef<STextComboBox> MakePlayModeCombo(uint8* Target);
 
@@ -171,7 +168,6 @@ private:
 	FText GetPendingText() const;
 
 	FString RenameTo;
-	FString CopyTo;
 	FString AudioSourceName;
 	FString FromSourceName;
 	FString FromSourceCategory;

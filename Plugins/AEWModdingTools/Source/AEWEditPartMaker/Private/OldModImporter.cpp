@@ -63,11 +63,6 @@ namespace
 		return std::string(TCHAR_TO_UTF8(*In));
 	}
 
-	FString ObjectPath(const FString& PackageName)
-	{
-		return PackageName + TEXT(".") + FPackageName::GetShortName(PackageName);
-	}
-
 	FString CleanAssetName(const FString& In)
 	{
 		FString Out;
@@ -389,7 +384,7 @@ namespace
 		UObject* Object = nullptr;
 		if (FPackageName::DoesPackageExist(PackageName))
 		{
-			Object = StaticLoadObject(UObject::StaticClass(), nullptr, *ObjectPath(PackageName), nullptr, LOAD_NoWarn | LOAD_Quiet);
+			Object = StaticLoadObject(UObject::StaticClass(), nullptr, *AEWPaths::ObjectPath(PackageName), nullptr, LOAD_NoWarn | LOAD_Quiet);
 		}
 		if (!Object && Wanted && Wanted->IsChildOf(UTexture::StaticClass()))
 		{
@@ -644,7 +639,7 @@ namespace
 		{
 			return nullptr;
 		}
-		UMaterial* Material = FPackageName::DoesPackageExist(PackageName) ? LoadObject<UMaterial>(nullptr, *ObjectPath(PackageName)) : nullptr;
+		UMaterial* Material = FPackageName::DoesPackageExist(PackageName) ? LoadObject<UMaterial>(nullptr, *AEWPaths::ObjectPath(PackageName)) : nullptr;
 		TArray<UPackage*> ToSave;
 		if (!Material)
 		{

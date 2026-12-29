@@ -67,6 +67,10 @@ namespace EditPartMaker
 
 	FString GetPartPackage(const FEditPartMakerTables& Tables, FName Row);
 
+	FName PartsAssetClass();
+
+	FName FindPart(const FEditPartMakerTables& Tables, FName Package);
+
 	FString LabelFor(const FEditPartMakerTables& Tables, const FPartRequest& Request);
 
 	bool ReadPart(const FEditPartMakerTables& Tables, FName Row, FPartRequest& OutRequest, TArray<FString>& OutLog);

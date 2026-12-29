@@ -55,7 +55,7 @@ public:
 	UPROPERTY(EditAnywhere, config, Category = "Unlocks", meta = (DisplayName = "Last Unlock ID"))
 	int32 LastUnlockID = 10199999;
 
-	UPROPERTY(EditAnywhere, config, Category = "Removing", meta = (DisplayName = "Update Tables When A Map Is Deleted", ToolTip = "Remove an arena's rows, enum entry and ring presets when its map is deleted."))
+	UPROPERTY(EditAnywhere, config, Category = "Removing", meta = (DisplayName = "Update Tables When A Map Is Deleted", ToolTip = "Deleting a map also removes its rows, enum entry and ring presets."))
 	bool bSyncOnDelete = true;
 
 	UPROPERTY(EditAnywhere, config, Category = "Removing", meta = (DisplayName = "Renumber Arena IDs", ToolTip = "Renumber mod arenas to close gaps."))

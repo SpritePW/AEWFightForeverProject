@@ -1,4 +1,5 @@
 #include "CustomModel.h"
+#include "AEWTableUtils.h"
 #include "AEWPackaging.h"
 
 #include "AnimGraphNode_CopyPoseFromMesh.h"
@@ -40,15 +41,10 @@ namespace CustomModel
 		const TCHAR* BlueprintPackage = TEXT("/Game/GameData/Resources/Models/Create/Chara/CustomModel/PABP_CustomModel");
 		const TCHAR* LabelPackage = TEXT("/Game/GameData/Resources/Models/Create/Chara/CustomModel/PAL_CustomModel");
 
-		FString ObjectPath(const FString& PackageName)
-		{
-			return PackageName + TEXT(".") + FPackageName::GetShortName(PackageName);
-		}
-
 		template <typename T>
 		T* LoadShared(const TCHAR* PackageName)
 		{
-			return FPackageName::DoesPackageExist(PackageName) ? LoadObject<T>(nullptr, *ObjectPath(PackageName)) : nullptr;
+			return FPackageName::DoesPackageExist(PackageName) ? LoadObject<T>(nullptr, *AEWPaths::ObjectPath(PackageName)) : nullptr;
 		}
 
 		void Discard(UObject* Object)

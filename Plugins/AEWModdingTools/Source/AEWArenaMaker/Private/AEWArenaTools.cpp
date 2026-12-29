@@ -80,35 +80,17 @@ DEFINE_LOG_CATEGORY_STATIC(LogAEWArena, Log, All);
 
 namespace
 {
+	using AEWPaths::IsUnder;
+	using AEWPaths::NormDir;
+
 	const UAEWArenaMakerSettings* Settings()
 	{
 		return GetDefault<UAEWArenaMakerSettings>();
 	}
 
-	FString ObjectPathOf(const FString& PackageName)
-	{
-		return PackageName + TEXT(".") + FPackageName::GetShortName(PackageName);
-	}
-
-	FString NormDir(FString D)
-	{
-		D.TrimStartAndEndInline();
-		D.ReplaceInline(TEXT("\\"), TEXT("/"));
-		while (D.EndsWith(TEXT("/")))
-		{
-			D.LeftChopInline(1);
-		}
-		return D;
-	}
-
-	bool IsUnder(const FString& Path, const FString& Dir)
-	{
-		return Path == Dir || Path.StartsWith(Dir + TEXT("/"));
-	}
-
 	UWorld* LoadWorld(const FString& PackageName)
 	{
-		return LoadObject<UWorld>(nullptr, *ObjectPathOf(PackageName));
+		return LoadObject<UWorld>(nullptr, *AEWPaths::ObjectPath(PackageName));
 	}
 
 	void UnloadMaps(const TArray<FString>& PackageNames)
@@ -680,24 +662,6 @@ namespace
 		return FString();
 	}
 
-	FString GetFieldString(const UStruct* Struct, const uint8* Row, const TCHAR* Base)
-	{
-		FProperty* P = FindField(Struct, Base);
-		if (FStrProperty* Str = CastField<FStrProperty>(P))
-		{
-			return Str->GetPropertyValue_InContainer(Row);
-		}
-		if (FTextProperty* Text = CastField<FTextProperty>(P))
-		{
-			return Text->GetPropertyValue_InContainer(Row).ToString();
-		}
-		if (FNameProperty* Name = CastField<FNameProperty>(P))
-		{
-			return Name->GetPropertyValue_InContainer(Row).ToString();
-		}
-		return FString();
-	}
-
 	bool SetFieldString(const UStruct* Struct, uint8* Row, const TCHAR* Base, const FString& Value)
 	{
 		FProperty* P = FindField(Struct, Base);
@@ -767,11 +731,11 @@ namespace
 			bChanged = true;
 		}
 		const FString CookedNamespace = TextNamespaceUtil::StripPackageNamespace(Namespace);
-		if (GetFieldString(RS, Row, TEXT("ST_Name")) != CookedNamespace)
+		if (AEWTables::GetString(RS, Row, TEXT("ST_Name")) != CookedNamespace)
 		{
 			bChanged |= SetFieldString(RS, Row, TEXT("ST_Name"), CookedNamespace);
 		}
-		if (GetFieldString(RS, Row, TEXT("ST_Key")) != Key)
+		if (AEWTables::GetString(RS, Row, TEXT("ST_Key")) != Key)
 		{
 			bChanged |= SetFieldString(RS, Row, TEXT("ST_Key"), Key);
 		}
@@ -792,6 +756,92 @@ namespace
 		}
 		return Path;
 	}
+
+	uint8* OwnArenaRow(UDataTable* NewRows, const FString& Level, FName& OutRow)
+	{
+		if (NewRows && NewRows->GetRowStruct())
+		{
+			for (const TPair<FName, uint8*>& R : NewRows->GetRowMap())
+			{
+				if (R.Key.ToString().IsNumeric() && ShortLevel(GetNameField(NewRows->GetRowStruct(), R.Value, TEXT("LevelName")).ToString()) == ShortLevel(Level))
+				{
+					OutRow = R.Key;
+					return R.Value;
+				}
+			}
+		}
+		return nullptr;
+	}
+}
+
+bool UAEWArenaTools::ReadArena(const FString& Level, int32& OutArenaId, FString& OutDisplayName)
+{
+	UDataTable* NewRows = LoadSetting<UDataTable>(Settings()->ArenaNewTable);
+	FName RowName;
+	const uint8* Row = OwnArenaRow(NewRows, Level, RowName);
+	if (!Row)
+	{
+		return false;
+	}
+	OutArenaId = FCString::Atoi(*RowName.ToString());
+	OutDisplayName = AEWTables::GetString(NewRows->GetRowStruct(), Row, TEXT("ArenaName"));
+	return true;
+}
+
+bool UAEWArenaTools::SetArenaDisplayName(const FString& Level, const FString& DisplayName)
+{
+	const UAEWArenaMakerSettings* S = Settings();
+	UUserDefinedEnum* Enum = LoadSetting<UUserDefinedEnum>(S->ArenaEnum);
+	UDataTable* Table = nullptr;
+	UDataTable* NewRows = nullptr;
+	FName RowName;
+	uint8* Row = Enum && PrepareArenaTables(Table, NewRows) ? OwnArenaRow(NewRows, Level, RowName) : nullptr;
+	if (!Row)
+	{
+		UE_LOG(LogAEWArena, Error, TEXT("%s has no arena row of its own"), *Level);
+		return false;
+	}
+	const FString Shown = DisplayName.IsEmpty() ? StripNumber(ShortLevel(Level)) : DisplayName;
+	const UScriptStruct* RS = NewRows->GetRowStruct();
+	const int64 ArenaId = FCString::Atoi64(*RowName.ToString());
+	TArray<UPackage*> ToSave = { NewRows->GetOutermost(), Table->GetOutermost(), Enum->GetOutermost() };
+
+	NewRows->Modify();
+	SetStrField(RS, Row, TEXT("ArenaName"), Shown);
+	if (S->bLocalizedDisplayName)
+	{
+		ApplyDisplayName(Enum, RS, Row, ArenaId, Shown);
+	}
+	else
+	{
+		const int32 Index = Enum->GetIndexByValue(ArenaId);
+		if (Index != INDEX_NONE)
+		{
+			Enum->Modify();
+			Enum->DisplayNameMap.Add(FName(*Enum->GetNameStringByIndex(Index)), FText::FromString(Shown));
+			Enum->MarkPackageDirty();
+		}
+	}
+	int64 ItemId = 0;
+	UDataTable* Unlock = LoadSetting<UDataTable>(S->UnlockTable);
+	GetIntField(RS, Row, TEXT("ItemID"), ItemId);
+	if (uint8* Item = Unlock && Unlock->GetRowStruct() && ItemId > 0 ? Unlock->FindRowUnchecked(AEWTables::UnlockRowName(ItemId)) : nullptr)
+	{
+		Unlock->Modify();
+		SetByText(Unlock->GetRowStruct(), Item, TEXT("DisplayText"), QuoteText(Shown));
+		Unlock->MarkPackageDirty();
+		ToSave.AddUnique(Unlock->GetOutermost());
+		if (UDataTable* BaseUnlock = LoadSetting<UDataTable>(S->BaseUnlockTable))
+		{
+			RefreshComposite(BaseUnlock);
+		}
+	}
+	NewRows->MarkPackageDirty();
+	RefreshComposite(Table);
+	UEditorLoadingAndSavingUtils::SavePackages(ToSave, false);
+	RemoveStrayUexp(Enum->GetOutermost());
+	UE_LOG(LogAEWArena, Log, TEXT("arena %lld is now called \"%s\""), ArenaId, *Shown);
+	return true;
 }
 
 FString UAEWArenaTools::MakeArenaMapName(int32 ArenaId, const FString& Name)
@@ -1261,7 +1311,7 @@ FString UAEWArenaTools::CreateArenaFromTemplate(const FString& TemplateMap, cons
 		TArray<UObject*> MapObjects;
 		for (const FString& M : NewMaps)
 		{
-			if (UWorld* World = FindObject<UWorld>(nullptr, *ObjectPathOf(M)))
+			if (UWorld* World = FindObject<UWorld>(nullptr, *AEWPaths::ObjectPath(M)))
 			{
 				MapObjects.Add(World);
 			}
@@ -1635,7 +1685,7 @@ namespace
 			}
 		}
 		const FString LabelPkg = NewDir + TEXT("/PAL_") + NewLevel;
-		if (UPrimaryAssetLabel* Label = LoadObject<UPrimaryAssetLabel>(nullptr, *ObjectPathOf(LabelPkg), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		if (UPrimaryAssetLabel* Label = LoadObject<UPrimaryAssetLabel>(nullptr, *AEWPaths::ObjectPath(LabelPkg), nullptr, LOAD_NoWarn | LOAD_Quiet))
 		{
 			Label->Modify();
 			Label->ExplicitAssets.Reset();
@@ -2074,7 +2124,7 @@ int32 UAEWArenaTools::SyncArenaList(bool bRenumber, bool bAsk)
 				{
 					Id = FCString::Atoi64(*R.Key.ToString());
 				}
-				if (ApplyDisplayName(Enum, RS, R.Value, Id, GetFieldString(RS, R.Value, TEXT("ArenaName")), true))
+				if (ApplyDisplayName(Enum, RS, R.Value, Id, AEWTables::GetString(RS, R.Value, TEXT("ArenaName")), true))
 				{
 					++Named;
 				}

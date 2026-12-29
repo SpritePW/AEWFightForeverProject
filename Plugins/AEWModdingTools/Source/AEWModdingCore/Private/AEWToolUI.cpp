@@ -1,14 +1,22 @@
 #include "AEWToolUI.h"
 #include "AEWPackaging.h"
 
+#include "AssetData.h"
+#include "AssetRegistryModule.h"
+#include "ContentBrowserMenuContexts.h"
+#include "ContentBrowserModule.h"
 #include "EditorStyleSet.h"
 #include "Engine/PrimaryAssetLabel.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
+#include "IContentBrowserSingleton.h"
 #include "IDetailsView.h"
 #include "ISettingsModule.h"
 #include "Modules/ModuleManager.h"
 #include "PropertyEditorModule.h"
+#include "ToolMenus.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SComboButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
@@ -19,6 +27,7 @@
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSplitter.h"
 #include "Widgets/SBoxPanel.h"
+#include "Widgets/SNullWidget.h"
 #include "Widgets/Text/STextBlock.h"
 
 #define LOCTEXT_NAMESPACE "AEWToolUI"
@@ -114,6 +123,68 @@ namespace AEWToolUI
 			];
 	}
 
+	TSharedRef<SWidget> MakeFields(const TArray<TSharedRef<SWidget>>& Rows)
+	{
+		TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
+		for (const TSharedRef<SWidget>& Row : Rows)
+		{
+			Box->AddSlot().AutoHeight()[ Row ];
+		}
+		return Box;
+	}
+
+	TSharedRef<SWidget> MakeToolWindow(const FToolWindow& Window)
+	{
+		TSharedRef<SHorizontalBox> Buttons = SNew(SHorizontalBox);
+		for (const TSharedRef<SWidget>& Button : Window.Files)
+		{
+			Buttons->AddSlot().AutoWidth().Padding(0, 0, 4, 0)[ Button ];
+		}
+		if (Window.Files.Num() > 0 && Window.Actions.Num() > 0)
+		{
+			Buttons->AddSlot().AutoWidth()[ SNew(SBox).WidthOverride(12.f) ];
+		}
+		for (const TSharedRef<SWidget>& Button : Window.Actions)
+		{
+			Buttons->AddSlot().AutoWidth().Padding(0, 0, 4, 0)[ Button ];
+		}
+		Buttons->AddSlot().FillWidth(1.f)[ SNullWidget::NullWidget ];
+		for (const TSharedRef<SWidget>& Button : Window.Maintenance)
+		{
+			Buttons->AddSlot().AutoWidth().Padding(4, 0, 0, 0)[ Button ];
+		}
+
+		TSharedRef<SVerticalBox> Sections = SNew(SVerticalBox);
+		const auto Add = [&Sections](const TSharedRef<SWidget>& Section)
+		{
+			Sections->AddSlot().AutoHeight().Padding(0, 0, 0, 6)[ Section ];
+		};
+		for (const TSharedRef<SWidget>& Section : Window.Main)
+		{
+			Add(Section);
+		}
+		if (Window.Advanced.IsValid())
+		{
+			Add(MakeSection(LOCTEXT("AdvancedSection", "Advanced"), Window.Advanced.ToSharedRef(), true));
+		}
+		if (Window.Packaging.IsValid())
+		{
+			Add(Window.Packaging.ToSharedRef());
+		}
+		if (Window.Settings)
+		{
+			Add(MakeSection(LOCTEXT("SettingsSection", "Settings"), MakeSettingsView(Window.Settings), true));
+		}
+		return SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[ MakeToolbar(Buttons, Window.Status, Window.StatusRight) ]
+			+ SVerticalBox::Slot().FillHeight(1.f)[ MakeBody(Window.List, MakeSidePanel(Sections), Window.Log, 0.5f) ];
+	}
+
+	FAssetData FindAsset(const FString& Path)
+	{
+		return FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get().GetAssetByObjectPath(FName(*Path));
+	}
+
 	TSharedRef<SWidget> MakeRow(const FText& Label, TSharedRef<SWidget> Content, const FText& Tooltip, float LabelWidth)
 	{
 		return SNew(SHorizontalBox)
@@ -131,12 +202,68 @@ namespace AEWToolUI
 			];
 	}
 
-	TSharedRef<SWidget> MakeTextField(FString* Target, const FText& Hint)
+	TSharedRef<SWidget> MakeTextField(FString* Target)
 	{
 		return SNew(SEditableTextBox)
-			.HintText(Hint)
 			.Text_Lambda([Target]() { return FText::FromString(*Target); })
 			.OnTextChanged_Lambda([Target](const FText& T) { *Target = T.ToString(); });
+	}
+
+	template <typename NumberType>
+	static TSharedRef<SWidget> NumberField(NumberType* Target, TOptional<NumberType> Lowest)
+	{
+		return SNew(SNumericEntryBox<NumberType>)
+			.AllowSpin(false)
+			.Value_Lambda([Target]() { return TOptional<NumberType>(*Target); })
+			.OnValueCommitted_Lambda([Target, Lowest](NumberType Value, ETextCommit::Type) { *Target = Lowest.IsSet() ? FMath::Max(Value, Lowest.GetValue()) : Value; });
+	}
+
+	TSharedRef<SWidget> MakeNumber(int32* Target, int32 Lowest)
+	{
+		return NumberField<int32>(Target, Lowest);
+	}
+
+	TSharedRef<SWidget> MakeFloat(float* Target)
+	{
+		return NumberField<float>(Target, TOptional<float>());
+	}
+
+	TSharedRef<SWidget> MakeCheck(bool* Target)
+	{
+		return SNew(SCheckBox)
+			.IsChecked_Lambda([Target]() { return *Target ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+			.OnCheckStateChanged_Lambda([Target](ECheckBoxState State) { *Target = State == ECheckBoxState::Checked; });
+	}
+
+	TSharedRef<SWidget> MakeIdField(int32* Target, TFunction<void()> OnNextFree)
+	{
+		return SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 4, 0)
+			[
+				MakeNumber(Target)
+			]
+			+ SHorizontalBox::Slot().AutoWidth()
+			[
+				MakeButton(LOCTEXT("NextFree", "Next free"), FText::GetEmpty(), MoveTemp(OnNextFree))
+			];
+	}
+
+	TSharedRef<SWidget> ShowIf(TFunction<bool()> Test, TSharedRef<SWidget> Content)
+	{
+		return SNew(SBox)
+			.Visibility_Lambda([Test]() { return Test() ? EVisibility::Visible : EVisibility::Collapsed; })
+			[
+				Content
+			];
+	}
+
+	TSharedRef<SWidget> EnableIf(TFunction<bool()> Test, TSharedRef<SWidget> Content)
+	{
+		return SNew(SBox)
+			.IsEnabled_Lambda([Test]() { return Test(); })
+			[
+				Content
+			];
 	}
 
 	TSharedRef<SWidget> MakeChunkField(int32* Target, TFunction<FString()> LabelPackage)
@@ -291,6 +418,17 @@ namespace AEWToolUI
 		return Button(Text, Tooltip, MoveTemp(OnClicked), IsEnabled, TEXT("FlatButton.Success"));
 	}
 
+	TSharedRef<SWidget> MakeOrSaveButton(const FText& MakeText, TFunction<bool()> IsEditing, TFunction<bool()> CanClick, TFunction<void()> OnClicked)
+	{
+		TSharedRef<SButton> B = SNew(SButton)
+			.Text_Lambda([MakeText, IsEditing]() { return IsEditing() ? LOCTEXT("SaveChanges", "Save changes") : MakeText; })
+			.IsEnabled_Lambda([CanClick]() { return CanClick(); })
+			.OnClicked_Lambda([OnClicked]() { OnClicked(); return FReply::Handled(); });
+		B->SetButtonStyle(&FEditorStyle::Get().GetWidgetStyle<FButtonStyle>("FlatButton.Success"));
+		B->SetForegroundColor(FLinearColor::White);
+		return B;
+	}
+
 	TSharedRef<SWidget> MakeDangerButton(const FText& Text, const FText& Tooltip, TFunction<void()> OnClicked, const TAttribute<bool>& IsEnabled)
 	{
 		return Button(Text, Tooltip, MoveTemp(OnClicked), IsEnabled, TEXT("FlatButton.Danger"));
@@ -301,6 +439,71 @@ namespace AEWToolUI
 		if (ISettingsModule* SettingsModule = FModuleManager::GetModulePtr<ISettingsModule>("Settings"))
 		{
 			SettingsModule->ShowViewer("Project", "Plugins", SectionName);
+		}
+	}
+
+	TSharedRef<SWidget> MakeAssetButton(const FText& Text, const FText& Tooltip, const TArray<FName>& Classes, FAssetTest Fits, FAssetAction OnPicked)
+	{
+		return SNew(SComboButton)
+			.ToolTipText(Tooltip)
+			.ContentPadding(FMargin(4.f, 2.f))
+			.VAlign(VAlign_Center)
+			.OnGetMenuContent_Lambda([Classes, Fits, OnPicked]() -> TSharedRef<SWidget>
+			{
+				FAssetPickerConfig Config;
+				Config.Filter.ClassNames = Classes;
+				Config.Filter.PackagePaths.Add(TEXT("/Game"));
+				Config.Filter.bRecursivePaths = true;
+				Config.SelectionMode = ESelectionMode::Single;
+				Config.InitialAssetViewType = EAssetViewType::List;
+				Config.bAllowDragging = false;
+				Config.bCanShowClasses = false;
+				if (Fits)
+				{
+					Config.OnShouldFilterAsset = FOnShouldFilterAsset::CreateLambda([Fits](const FAssetData& Asset) { return !Fits(Asset); });
+				}
+				Config.OnAssetSelected = FOnAssetSelected::CreateLambda([OnPicked](const FAssetData& Asset)
+				{
+					if (Asset.IsValid())
+					{
+						const FAssetData Picked = Asset;
+						FSlateApplication::Get().DismissAllMenus();
+						OnPicked(Picked);
+					}
+				});
+				return SNew(SBox).WidthOverride(420.f).HeightOverride(480.f)
+					[
+						FModuleManager::LoadModuleChecked<FContentBrowserModule>("ContentBrowser").Get().CreateAssetPicker(Config)
+					];
+			})
+			.ButtonContent()
+			[
+				SNew(STextBlock).Text(Text)
+			];
+	}
+
+	void AddAssetEntry(const TArray<FName>& Classes, FName EntryName, const FText& Label, const FText& Tooltip, FAssetTest Fits, FAssetAction OnClicked)
+	{
+		for (const FName Class : Classes)
+		{
+			UToolMenu* Menu = UToolMenus::Get()->ExtendMenu(FName(*(TEXT("ContentBrowser.AssetContextMenu.") + Class.ToString())));
+			if (!Menu)
+			{
+				continue;
+			}
+			Menu->FindOrAddSection("GetAssetActions").AddDynamicEntry(EntryName, FNewToolMenuSectionDelegate::CreateLambda([=](FToolMenuSection& Section)
+			{
+				const UContentBrowserAssetContextMenuContext* Context = Section.FindContext<UContentBrowserAssetContextMenuContext>();
+				if (!Context || Context->SelectedObjects.Num() != 1 || !Context->SelectedObjects[0].IsValid())
+				{
+					return;
+				}
+				const FAssetData Asset(Context->SelectedObjects[0].Get());
+				if (!Fits || Fits(Asset))
+				{
+					Section.AddMenuEntry(EntryName, Label, Tooltip, FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([OnClicked, Asset]() { OnClicked(Asset); })));
+				}
+			}));
 		}
 	}
 }

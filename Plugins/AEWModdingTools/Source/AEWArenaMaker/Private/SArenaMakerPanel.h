@@ -2,11 +2,12 @@
 
 #include "CoreMinimal.h"
 #include "Widgets/SCompoundWidget.h"
-#include "Widgets/Views/SListView.h"
+#include "Widgets/Input/SComboBox.h"
 #include "AEWArenaTools.h"
 
 class SCheckBox;
 class FArenaLogCapture;
+struct FAssetData;
 
 struct FArenaTemplateItem
 {
@@ -23,6 +24,9 @@ public:
 
 	void Construct(const FArguments& InArgs);
 	virtual ~SArenaMakerPanel();
+
+	void EditAsset(const FAssetData& Asset);
+
 	virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
 
 private:
@@ -30,26 +34,27 @@ private:
 	void QueueRefresh();
 	void OnAssetChanged(const struct FAssetData& Asset);
 	void OnAssetRenamed(const struct FAssetData& Asset, const FString& OldPath);
-	void ApplyFilter();
 	void Create();
+	void StartNew();
+	void EditMap(const FString& Map);
+	void SaveArena();
+	void OpenMap();
+	bool IsEditing() const { return !EditedMap.IsEmpty(); }
 	void AddLog(const FString& Line);
-	bool IsRegistering() const;
 	bool IdProblem() const;
 	FString MapName() const;
 	FText GetStatusText() const;
 	FText GetPreviewText() const;
-	FText GetArenaListText() const;
-	TSharedRef<ITableRow> OnGenerateRow(TSharedPtr<FArenaTemplateItem> Item, const TSharedRef<STableViewBase>& Owner);
 
 	TArray<TSharedPtr<FArenaTemplateItem>> AllTemplates;
-	TArray<TSharedPtr<FArenaTemplateItem>> VisibleTemplates;
-	TSharedPtr<SListView<TSharedPtr<FArenaTemplateItem>>> ListView;
+	TSharedPtr<SComboBox<TSharedPtr<FArenaTemplateItem>>> TemplateBox;
+	TSharedPtr<class SMadeList> List;
 	TSharedPtr<FArenaTemplateItem> Selected;
-	FString FilterText;
 
 	TArray<FAEWArenaListEntry> Arenas;
 	int32 NextId = -1;
 
+	FString EditedMap;
 	FString Name = TEXT("MyArena");
 	FString DisplayName;
 	FString ParentFolder;

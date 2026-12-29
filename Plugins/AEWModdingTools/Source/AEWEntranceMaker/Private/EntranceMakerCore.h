@@ -19,6 +19,8 @@ struct FEntranceRequest
 	FString TemplateSequence;
 	int32 ChunkID = 0;
 	bool bOverwrite = false;
+	bool bEditing = false;
+	bool bOwnNames = true;
 };
 
 struct FEntranceSidecar
@@ -60,6 +62,16 @@ namespace EntranceMaker
 	void Validate(const FEntranceMakerTables& Tables, const FEntranceRequest& Request, TArray<FString>& OutErrors, TArray<FString>& OutWarnings);
 
 	bool MakeEntrance(const FEntranceMakerTables& Tables, const FEntranceRequest& Request, TArray<FString>& OutLog);
+
+	FString Folder();
+
+	FName FindEntrance(const FEntranceMakerTables& Tables, FName Package);
+
+	bool ReadEntrance(const FEntranceMakerTables& Tables, FName Row, FEntranceRequest& OutRequest);
+
+	TArray<FName> MadeEntrances(const FEntranceMakerTables& Tables);
+
+	bool SaveFields(const FEntranceMakerTables& Tables, const FEntranceRequest& Request, TArray<FString>& OutLog);
 
 	bool FitSequence(ULevelSequence* Sequence, float Seconds, bool bStretch, float FadeOutSeconds, TArray<FString>& OutLog);
 }

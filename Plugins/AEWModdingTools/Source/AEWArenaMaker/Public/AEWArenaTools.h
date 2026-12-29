@@ -47,6 +47,11 @@ public:
 	static int32 RegisterArena(const FString& LevelName, const FString& CopyFromLevelName, const FString& DisplayName,
 		const FString& LabelFolder, int32 ChunkId = 0, int32 ArenaId = -1);
 
+	static bool ReadArena(const FString& Level, int32& OutArenaId, FString& OutDisplayName);
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static bool SetArenaDisplayName(const FString& Level, const FString& DisplayName);
+
 	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
 	static FString MakeArenaMapName(int32 ArenaId, const FString& Name);
 

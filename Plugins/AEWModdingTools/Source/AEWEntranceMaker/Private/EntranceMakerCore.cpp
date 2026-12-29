@@ -42,6 +42,7 @@ namespace
 	using AEWTables::GetAsText;
 	using AEWTables::GetInt;
 	using AEWTables::SetByText;
+	using AEWPaths::ObjectPath;
 
 	struct FFieldValue
 	{
@@ -81,11 +82,6 @@ namespace
 	bool ParseVector(const FString& Text, FVector& Out)
 	{
 		return Out.InitFromString(Text);
-	}
-
-	FString ObjectPath(const FString& PackageName)
-	{
-		return PackageName + TEXT(".") + FPackageName::GetShortName(PackageName);
 	}
 
 	const uint8* FindEntranceTemplate(const FEntranceMakerTables& Tables, FName& OutRow)
@@ -315,7 +311,7 @@ FString EntranceMaker::CleanShortName(const FString& In)
 	return Out;
 }
 
-FString EntranceMaker::FolderFor(const FEntranceRequest& R)
+FString EntranceMaker::Folder()
 {
 	FString Root = Settings()->EntranceFolder.Path;
 	if (Root.IsEmpty())
@@ -323,7 +319,12 @@ FString EntranceMaker::FolderFor(const FEntranceRequest& R)
 		Root = TEXT("/Game/GameData/Resources/Animations/Cutsene/Entranse");
 	}
 	Root.RemoveFromEnd(TEXT("/"));
-	return FString::Printf(TEXT("%s/000_%05d"), *Root, R.EntranceID);
+	return Root;
+}
+
+FString EntranceMaker::FolderFor(const FEntranceRequest& R)
+{
+	return FString::Printf(TEXT("%s/000_%05d"), *Folder(), R.EntranceID);
 }
 
 FString EntranceMaker::AssetBase(const FEntranceRequest& R)
@@ -339,10 +340,12 @@ void EntranceMaker::Validate(const FEntranceMakerTables& Tables, const FEntrance
 		Errors.Add(TEXT("Entrance/unlock tables not loaded. Check Settings."));
 		return;
 	}
+	if (R.bEditing && !R.bOwnNames)
+		Errors.Add(TEXT("The assets of this entrance aren't named by this tool, so a new FBX can't replace them. Clear the FBX to save the fields."));
 	if (R.FbxFile.IsEmpty() || !FPaths::FileExists(R.FbxFile))
 		Errors.Add(TEXT("Pick the FBX exported by the Blender add-on."));
 	if (R.ShortName.IsEmpty() || CleanShortName(R.ShortName) != R.ShortName)
-		Errors.Add(TEXT("Asset name must be letters and digits only (e.g. TheRock2K)."));
+		Errors.Add(TEXT("Asset name must be letters and digits only."));
 	if (R.DisplayName.IsEmpty())
 		Warnings.Add(TEXT("Display name is empty: the entrance menu will show a blank name."));
 	if (!Cast<USkeleton>(S->Skeleton.TryLoad()))
@@ -352,7 +355,7 @@ void EntranceMaker::Validate(const FEntranceMakerTables& Tables, const FEntrance
 	const FString SequencePackage = Folder / (TEXT("LS_") + AssetBase(R));
 	const bool bSequenceExists = FPackageName::DoesPackageExist(SequencePackage);
 	if (!bSequenceExists && !Cast<ULevelSequence>(FSoftObjectPath(R.TemplateSequence).TryLoad()))
-		Errors.Add(TEXT("Pick a template Level Sequence (e.g. an entrance you made before)."));
+		Errors.Add(TEXT("Pick a template Level Sequence."));
 
 	const FName Row(*FString::FromInt(R.EntranceID));
 	if (R.EntranceID <= 0)
@@ -413,6 +416,118 @@ void EntranceMaker::Validate(const FEntranceMakerTables& Tables, const FEntrance
 		Warnings.Add(TEXT("No EntranceMotion unlock row found to copy; the unlock row starts from defaults."));
 	if (bSequenceExists)
 		Warnings.Add(FString::Printf(TEXT("%s exists; it is kept and only refitted to the new length."), *SequencePackage));
+}
+
+FName EntranceMaker::FindEntrance(const FEntranceMakerTables& Tables, FName Package)
+{
+	if (!Tables.IsUsable())
+	{
+		return NAME_None;
+	}
+	FString Wanted = Package.ToString();
+	FString Name = FPackageName::GetShortName(Wanted);
+	if (Name.RemoveFromStart(TEXT("A_")))
+	{
+		Wanted = FPackageName::GetLongPackagePath(Wanted) / (TEXT("AM_") + Name);
+	}
+	const UScriptStruct* Struct = Tables.Entrance->GetRowStruct();
+	for (const TPair<FName, uint8*>& Pair : Tables.Entrance->GetRowMap())
+	{
+		for (const TCHAR* Field : { TEXT("LevelSequence"), TEXT("MontagePathSingle") })
+		{
+			if (FPackageName::ObjectPathToPackageName(AEWTables::GetPath(Struct, Pair.Value, Field)) == Wanted)
+			{
+				return Pair.Key;
+			}
+		}
+	}
+	return NAME_None;
+}
+
+bool EntranceMaker::ReadEntrance(const FEntranceMakerTables& Tables, FName Row, FEntranceRequest& R)
+{
+	const uint8* Data = Tables.IsUsable() ? Tables.Entrance->FindRowUnchecked(Row) : nullptr;
+	int64 Id = 0;
+	if (!Data || !RowNameAsInt(Row, Id))
+	{
+		return false;
+	}
+	const UScriptStruct* Struct = Tables.Entrance->GetRowStruct();
+	int64 UnlockId = 0;
+	GetInt(Struct, Data, TEXT("UnlockItemId"), UnlockId);
+	R.EntranceID = int32(Id);
+	R.UnlockID = int32(UnlockId);
+	R.FbxFile.Reset();
+	R.bOverwrite = true;
+	R.bEditing = true;
+	R.ChunkID = 0;
+	ParseVector(GetAsText(Struct, Data, TEXT("Location")), R.Location);
+	FParse::Value(*GetAsText(Struct, Data, TEXT("Rotation")), TEXT("Yaw="), R.Yaw);
+	const FString Sequence = FPackageName::GetShortName(FPackageName::ObjectPathToPackageName(AEWTables::GetPath(Struct, Data, TEXT("LevelSequence"))));
+	const int32 Start = Sequence.Find(TEXT("_A_Ent_"));
+	R.ShortName = Start == INDEX_NONE ? FString() : Sequence.Mid(Start + 7);
+	R.bOwnNames = FPackageName::ObjectPathToPackageName(AEWTables::GetPath(Struct, Data, TEXT("LevelSequence"))) == FolderFor(R) / (TEXT("LS_") + AssetBase(R));
+	R.DisplayName.Reset();
+	const UScriptStruct* UnlockStruct = Tables.Unlock->GetRowStruct();
+	if (const uint8* Unlock = Tables.Unlock->FindRowUnchecked(AEWTables::UnlockRowName(R.UnlockID)))
+	{
+		R.DisplayName = AEWTables::GetString(UnlockStruct, Unlock, TEXT("DisplayText"));
+	}
+	return true;
+}
+
+TArray<FName> EntranceMaker::MadeEntrances(const FEntranceMakerTables& Tables)
+{
+	return Tables.IsUsable() ? Tables.Entrance->GetRowNames().FilterByPredicate([](FName Row) { int64 Id = 0; return RowNameAsInt(Row, Id); }) : TArray<FName>();
+}
+
+bool EntranceMaker::SaveFields(const FEntranceMakerTables& Tables, const FEntranceRequest& R, TArray<FString>& Log)
+{
+	const FName Row(*FString::FromInt(R.EntranceID));
+	const uint8* Old = Tables.IsUsable() ? Tables.Entrance->FindRowUnchecked(Row) : nullptr;
+	if (!Old)
+	{
+		Log.Add(FString::Printf(TEXT("ERROR: entrance %d isn't in the table any more."), R.EntranceID));
+		return false;
+	}
+	const UScriptStruct* Struct = Tables.Entrance->GetRowStruct();
+	FRowBuffer Entrance(Struct, Old);
+	FString Error;
+	if (!SetByText(Struct, Entrance.Memory, TEXT("Location"), FString::Printf(TEXT("(X=%f,Y=%f,Z=%f)"), R.Location.X, R.Location.Y, R.Location.Z), Error)
+		|| !SetByText(Struct, Entrance.Memory, TEXT("Rotation"), FString::Printf(TEXT("(Pitch=0.000000,Yaw=%f,Roll=0.000000)"), R.Yaw), Error))
+	{
+		Log.Add(TEXT("ERROR: ") + Error);
+		return false;
+	}
+	const FName UnlockRow = AEWTables::UnlockRowName(R.UnlockID);
+	const UScriptStruct* UnlockStruct = Tables.Unlock->GetRowStruct();
+	const uint8* OldUnlock = Tables.Unlock->FindRowUnchecked(UnlockRow);
+	FRowBuffer Unlock(UnlockStruct, OldUnlock);
+	if (OldUnlock && !SetByText(UnlockStruct, Unlock.Memory, TEXT("DisplayText"), AEWTables::InvText(R.DisplayName), Error))
+	{
+		Log.Add(TEXT("ERROR: ") + Error);
+		return false;
+	}
+	const FScopedTransaction Transaction(LOCTEXT("SaveEntrance", "Edit AEW Entrance"));
+	AEWTables::ReplaceRow(Tables.Entrance, Row, Entrance);
+	TArray<UPackage*> Packages = { Tables.Entrance->GetOutermost() };
+	if (OldUnlock)
+	{
+		AEWTables::ReplaceRow(Tables.Unlock, UnlockRow, Unlock);
+		Packages.Add(Tables.Unlock->GetOutermost());
+	}
+	else
+	{
+		Log.Add(FString::Printf(TEXT("warning: no unlock row %s, so the menu name wasn't saved."), *UnlockRow.ToString()));
+	}
+	AEWTables::RefreshComposite(Tables.BaseEntrance);
+	AEWTables::RefreshComposite(Tables.BaseUnlock);
+	if (Settings()->bSaveChangesAutomatically)
+	{
+		FEditorFileUtils::PromptForCheckoutAndSave(Packages, false, false);
+	}
+	Log.Add(FString::Printf(TEXT("saved entrance %d \"%s\" (Location %.0f, %.0f, %.0f, yaw %.0f)"), R.EntranceID, *R.DisplayName, R.Location.X, R.Location.Y, R.Location.Z, R.Yaw));
+	return true;
 }
 
 bool EntranceMaker::FitSequence(ULevelSequence* Sequence, float Seconds, bool bStretch, float FadeOutSeconds, TArray<FString>& Log)
@@ -643,7 +758,12 @@ bool EntranceMaker::MakeEntrance(const FEntranceMakerTables& Tables, const FEntr
 	const UScriptStruct* EntranceStruct = Tables.Entrance->GetRowStruct();
 	FRowBuffer EntranceRow(EntranceStruct);
 	FName TemplateRow;
-	if (const uint8* Template = FindEntranceTemplate(Tables, TemplateRow))
+	const FName EntranceRowName(*FString::FromInt(R.EntranceID));
+	if (const uint8* Existing = Tables.Entrance->FindRowUnchecked(EntranceRowName))
+	{
+		EntranceStruct->CopyScriptStruct(EntranceRow.Memory, Existing);
+	}
+	else if (const uint8* Template = FindEntranceTemplate(Tables, TemplateRow))
 	{
 		EntranceStruct->CopyScriptStruct(EntranceRow.Memory, Template);
 		Log.Add(FString::Printf(TEXT("entrance row defaults from row %s"), *TemplateRow.ToString()));
@@ -668,7 +788,12 @@ bool EntranceMaker::MakeEntrance(const FEntranceMakerTables& Tables, const FEntr
 
 	const UScriptStruct* UnlockStruct = Tables.Unlock->GetRowStruct();
 	FRowBuffer UnlockRow(UnlockStruct);
-	if (const uint8* Template = FindUnlockTemplate(Tables, TemplateRow))
+	const FName UnlockRowName = AEWTables::UnlockRowName(R.UnlockID);
+	if (const uint8* Existing = Tables.Unlock->FindRowUnchecked(UnlockRowName))
+	{
+		UnlockStruct->CopyScriptStruct(UnlockRow.Memory, Existing);
+	}
+	else if (const uint8* Template = FindUnlockTemplate(Tables, TemplateRow))
 	{
 		UnlockStruct->CopyScriptStruct(UnlockRow.Memory, Template);
 		Log.Add(FString::Printf(TEXT("unlock row defaults from %s"), *TemplateRow.ToString()));
@@ -691,11 +816,9 @@ bool EntranceMaker::MakeEntrance(const FEntranceMakerTables& Tables, const FEntr
 		return false;
 	}
 
-	const FName EntranceRowName(*FString::FromInt(R.EntranceID));
 	AEWTables::ReplaceRow(Tables.Entrance, EntranceRowName, EntranceRow);
 	Log.Add(FString::Printf(TEXT("%s: row %s (Location %.0f, %.0f, %.0f, yaw %.0f, unlock %d)"), *Tables.Entrance->GetName(),
 		*EntranceRowName.ToString(), R.Location.X, R.Location.Y, R.Location.Z, R.Yaw, R.UnlockID));
-	const FName UnlockRowName = AEWTables::UnlockRowName(R.UnlockID);
 	AEWTables::ReplaceRow(Tables.Unlock, UnlockRowName, UnlockRow);
 	Log.Add(FString::Printf(TEXT("%s: row %s \"%s\" (default unlocked)"), *Tables.Unlock->GetName(), *UnlockRowName.ToString(), *R.DisplayName));
 	AEWTables::RefreshComposite(Tables.BaseEntrance);

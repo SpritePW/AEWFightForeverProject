@@ -18,13 +18,13 @@ struct FAcbCueTemplate
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "Cue name or prefix, e.g. mus_ent_."))
+	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "Cue name or prefix."))
 	FString Pattern;
 
-	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "ACB category, e.g. EntranceMusic. Empty = the copied cue's."))
+	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "ACB category. Empty = the copied cue's."))
 	FString Category;
 
-	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "Game cue whose sound settings and table rows new cues get. Empty = found by name and category."))
+	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "Game cue to copy settings and rows from. Empty = automatic."))
 	FString Template;
 };
 
@@ -57,10 +57,10 @@ struct FAcbRowTable
 	UPROPERTY(EditAnywhere, Category = "Table", meta = (AllowedClasses = "DataTable", DisplayName = "New Table", ToolTip = "New rows go here. Must be a parent of Table."))
 	FSoftObjectPath NewTable;
 
-	UPROPERTY(EditAnywhere, Category = "Table", meta = (DisplayName = "Numbered Rows", ToolTip = "Rows are named by number. Off for named rows (e.g. SFX_FOOTSTEP_WALK)."))
+	UPROPERTY(EditAnywhere, Category = "Table", meta = (DisplayName = "Numbered Rows", ToolTip = "Rows are named by number."))
 	bool bNumberedRows = true;
 
-	UPROPERTY(EditAnywhere, Category = "Table", meta = (EditCondition = "bNumberedRows", EditConditionHides, DisplayName = "First ID", ToolTip = "First free row number from here. 0 = after the highest. WrestlerID tables use the WrestlerID."))
+	UPROPERTY(EditAnywhere, Category = "Table", meta = (EditCondition = "bNumberedRows", EditConditionHides, DisplayName = "First ID", ToolTip = "First row number. 0 = after the highest. Not used by WrestlerID tables."))
 	int32 FirstID = 0;
 
 	UPROPERTY(EditAnywhere, Category = "Table", meta = (EditCondition = "bNumberedRows", EditConditionHides, DisplayName = "Last ID"))

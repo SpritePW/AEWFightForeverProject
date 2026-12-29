@@ -1,22 +1,24 @@
 #include "SArenaMakerPanel.h"
 #include "AEWArenaMakerSettings.h"
+#include "AEWMadeList.h"
 #include "AEWToolUI.h"
 #include "AEWPackaging.h"
 #include "AEWModdingSettings.h"
 #include "AssetRegistryModule.h"
+#include "Editor.h"
+#include "FileHelpers.h"
 #include "HAL/PlatformTime.h"
 
 #include "Misc/OutputDevice.h"
 #include "Styling/CoreStyle.h"
 #include "Misc/PackageName.h"
 #include "Widgets/Input/SCheckBox.h"
-#include "Widgets/Input/SSearchBox.h"
+#include "Widgets/Input/SComboBox.h"
 #include "Widgets/Input/SNumericEntryBox.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SNullWidget.h"
 #include "Widgets/Text/STextBlock.h"
-#include "Widgets/Views/STableRow.h"
 
 #define LOCTEXT_NAMESPACE "AEWArenaMaker"
 
@@ -47,36 +49,6 @@ private:
 	TFunction<void(const FString&)> Sink;
 };
 
-namespace ArenaTemplateColumns
-{
-	static const FName Name(TEXT("Name"));
-	static const FName Folder(TEXT("Folder"));
-}
-
-class SArenaTemplateRow : public SMultiColumnTableRow<TSharedPtr<FArenaTemplateItem>>
-{
-public:
-	SLATE_BEGIN_ARGS(SArenaTemplateRow) {}
-	SLATE_END_ARGS()
-
-	void Construct(const FArguments& InArgs, const TSharedRef<STableViewBase>& Owner, TSharedPtr<FArenaTemplateItem> InItem)
-	{
-		Item = InItem;
-		SMultiColumnTableRow<TSharedPtr<FArenaTemplateItem>>::Construct(FSuperRowType::FArguments(), Owner);
-	}
-
-	virtual TSharedRef<SWidget> GenerateWidgetForColumn(const FName& Column) override
-	{
-		return SNew(SBox).Padding(FMargin(4.f, 1.f))
-			[
-				SNew(STextBlock).Text(FText::FromString(Column == ArenaTemplateColumns::Name ? Item->Name : Item->Folder))
-			];
-	}
-
-private:
-	TSharedPtr<FArenaTemplateItem> Item;
-};
-
 void SArenaMakerPanel::Construct(const FArguments& InArgs)
 {
 	const UAEWArenaMakerSettings* S = GetDefault<UAEWArenaMakerSettings>();
@@ -87,175 +59,75 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 
 	auto CanCreate = [this]() { return Selected.IsValid() && !IdProblem() && !Name.TrimStartAndEnd().IsEmpty(); };
 
-	TSharedRef<SWidget> Toolbar = AEWToolUI::MakeToolbar(
-		SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("Sync", "Sync arena list"),
-				LOCTEXT("SyncTip", "Remove deleted mod arenas and their ring presets, and renumber the rest."),
-				[this]() { UAEWArenaTools::SyncArenaList(GetDefault<UAEWArenaMakerSettings>()->bRenumberOnDelete, true); Refresh(); })
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 8, 0)
-		[
-			AEWToolUI::MakePrimaryButton(LOCTEXT("Create", "Create arena"),
-				LOCTEXT("CreateTip", "Copy the selected arena into a new arena."),
-				[this]() { Create(); }, TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda(CanCreate)))
-		]
-		+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-		[
-			SNew(STextBlock)
-			.Text_Lambda([this]() { return FText::FromString(TEXT("as: ") + MapName()); })
-			.ColorAndOpacity_Lambda([this]() { return IdProblem() ? FSlateColor(FLinearColor::Red) : FSlateColor::UseForeground(); })
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 0, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("RingLook", "Ring editor"), LOCTEXT("RingLookTip", "Edit the open arena's ring."),
-				[]() { UAEWArenaTools::OpenRingLook(); })
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(4, 0, 0, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("Settings", "Settings..."), LOCTEXT("SettingsTip", "Project Settings > Plugins > Arena Maker"),
-				[]() { UAEWArenaTools::OpenSettings(); })
-		],
-		TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SArenaMakerPanel::GetStatusText)));
-
-	TSharedRef<SWidget> List = SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
-		[
-			SNew(SSearchBox)
-			.HintText(LOCTEXT("Search", "Filter templates and arenas"))
-			.OnTextChanged_Lambda([this](const FText& Text) { FilterText = Text.ToString(); ApplyFilter(); })
-		]
-		+ SVerticalBox::Slot().FillHeight(1.f)
-		[
-			SAssignNew(ListView, SListView<TSharedPtr<FArenaTemplateItem>>)
-			.ListItemsSource(&VisibleTemplates)
-			.SelectionMode(ESelectionMode::Single)
-			.OnGenerateRow(this, &SArenaMakerPanel::OnGenerateRow)
-			.OnSelectionChanged_Lambda([this](TSharedPtr<FArenaTemplateItem> Item, ESelectInfo::Type) { Selected = Item; })
-			.HeaderRow
-			(
-				SNew(SHeaderRow)
-				+ SHeaderRow::Column(ArenaTemplateColumns::Name).DefaultLabel(LOCTEXT("ColName", "Template or arena")).FillWidth(0.45f)
-				+ SHeaderRow::Column(ArenaTemplateColumns::Folder).DefaultLabel(LOCTEXT("ColFolder", "Folder")).FillWidth(0.55f)
-			)
-		];
-
-	auto Check = [](bool* Flag)
-	{
-		return SNew(SCheckBox)
-			.IsChecked_Lambda([Flag]() { return *Flag ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-			.OnCheckStateChanged_Lambda([Flag](ECheckBoxState State) { *Flag = State == ECheckBoxState::Checked; });
-	};
-
 	TSharedRef<SWidget> Packaging = AEWToolUI::MakePackagingSection(&ChunkId, [this]()
 	{
+		if (IsEditing())
+		{
+			return FPackageName::GetLongPackagePath(EditedMap) / (TEXT("PAL_") + FPackageName::GetShortName(EditedMap));
+		}
 		const FString Folder = ParentFolder.TrimStartAndEnd();
 		return Name.TrimStartAndEnd().IsEmpty() || Folder.IsEmpty() ? FString() : Folder / MapName() / (TEXT("PAL_") + MapName());
 	});
-	Packaging->SetEnabled(TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return bCreateLabel; })));
+	Packaging->SetEnabled(TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return bCreateLabel || IsEditing(); })));
 
-	TSharedRef<SWidget> Side = AEWToolUI::MakeSidePanel(
-		SNew(SVerticalBox)
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("NewSection", "New arena"),
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
+	FToolWindow Window;
+	Window.Files = {
+		AEWToolUI::MakeButton(LOCTEXT("New", "New"), LOCTEXT("NewTip", "Start another arena."), [this]() { StartNew(); }),
+		AEWToolUI::MakeAssetButton(LOCTEXT("Edit", "Edit..."), LOCTEXT("EditTip", "Pick an arena you made."), { TEXT("World") },
+			[](const FAssetData& Asset)
+			{
+				int32 Id = 0;
+				FString Shown;
+				return UAEWArenaTools::ReadArena(Asset.PackageName.ToString(), Id, Shown);
+			},
+			[this](const FAssetData& Asset) { EditAsset(Asset); }) };
+	Window.Actions = {
+		AEWToolUI::MakeOrSaveButton(LOCTEXT("Create", "Make arena"), [this]() { return IsEditing(); }, [this, CanCreate]() { return IsEditing() || CanCreate(); },
+			[this]() { IsEditing() ? SaveArena() : Create(); }),
+		AEWToolUI::ShowIf([this]() { return IsEditing(); },
+			AEWToolUI::MakeButton(LOCTEXT("OpenMap", "Open map"), LOCTEXT("OpenMapTip", "Open this arena in the level editor."), [this]() { OpenMap(); })),
+		AEWToolUI::MakeButton(LOCTEXT("RingLook", "Ring editor"), LOCTEXT("RingLookTip", "Edit the open arena's ring."), []() { UAEWArenaTools::OpenRingLook(); }) };
+	Window.Maintenance = {
+		AEWToolUI::MakeButton(LOCTEXT("Sync", "Clean up list..."), LOCTEXT("SyncTip", "Remove deleted arenas and renumber the rest."),
+			[this]() { UAEWArenaTools::SyncArenaList(GetDefault<UAEWArenaMakerSettings>()->bRenumberOnDelete, true); Refresh(); }) };
+	Window.Status = TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SArenaMakerPanel::GetStatusText));
+	Window.List = SAssignNew(List, SMadeList)
+		.Columns({ LOCTEXT("ColId", "ID"), LOCTEXT("ColName", "Name"), LOCTEXT("ColMap", "Map") })
+		.OnPicked([this](const FString& Map) { EditMap(Map); });
+	Window.Main = {
+		AEWToolUI::MakeSection(LOCTEXT("ArenaSection", "Arena"), AEWToolUI::MakeFields({
+			AEWToolUI::ShowIf([this]() { return !IsEditing(); }, AEWToolUI::MakeRow(LOCTEXT("Template", "Template"),
+				SAssignNew(TemplateBox, SComboBox<TSharedPtr<FArenaTemplateItem>>)
+				.OptionsSource(&AllTemplates)
+				.OnGenerateWidget_Lambda([](TSharedPtr<FArenaTemplateItem> Item) { return SNew(STextBlock).Text(FText::FromString(Item->Name)).ToolTipText(FText::FromString(Item->Package)); })
+				.OnSelectionChanged_Lambda([this](TSharedPtr<FArenaTemplateItem> Item, ESelectInfo::Type) { if (Item.IsValid()) { Selected = Item; } })
 				[
-					AEWToolUI::MakeRow(LOCTEXT("Template", "Template"),
-						SNew(STextBlock).Text_Lambda([this]()
-						{
-							return Selected.IsValid() ? FText::FromString(Selected->Name) : LOCTEXT("PickTemplate", "(pick one on the left)");
-						}))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("ArenaId", "Arena ID"),
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 4, 0)
-						[
-							SNew(SNumericEntryBox<int32>)
-							.AllowSpin(false)
-							.MinValue(0).MaxValue(254)
-							.IsEnabled_Lambda([this]() { return bRegister; })
-							.Value_Lambda([this]() { return TOptional<int32>(ArenaId); })
-							.OnValueChanged_Lambda([this](int32 V) { ArenaId = FMath::Clamp(V, 0, 254); })
-							.OnValueCommitted_Lambda([this](int32 V, ETextCommit::Type) { ArenaId = FMath::Clamp(V, 0, 254); })
-						]
-						+ SHorizontalBox::Slot().AutoWidth()
-						[
-							AEWToolUI::MakeButton(LOCTEXT("NextFreeId", "Next free"), LOCTEXT("NextFreeIdTip", "Lowest arena ID after the highest one in use"),
-								[this]() { NextId = UAEWArenaTools::GetNextArenaId(); if (NextId >= 0) { ArenaId = NextId; } },
-								TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return bRegister; })))
-						],
-						LOCTEXT("ArenaIdTip", "EArenaID entry and arena row. Map is saved as <ID>_<name>."))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("Name", "Name"), AEWToolUI::MakeTextField(&Name, LOCTEXT("NameHint", "No spaces")))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(FText::GetEmpty(),
-						SNew(STextBlock)
-						.Text(this, &SArenaMakerPanel::GetPreviewText)
-						.ColorAndOpacity_Lambda([this]() { return IdProblem() ? FSlateColor(FLinearColor::Red) : FSlateColor::UseSubduedForeground(); }))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("Display", "Display name"), AEWToolUI::MakeTextField(&DisplayName, LOCTEXT("DisplayHint", "Optional, defaults to the name")))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("Folder", "Parent folder"), AEWToolUI::MakeTextField(&ParentFolder, LOCTEXT("FolderHint", "/Game/...")),
-						LOCTEXT("FolderTip", "A sub-folder named after the map is created here."))
-				])
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("OptionsSection", "Options"),
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("Register", "Register"), Check(&bRegister),
-						LOCTEXT("RegisterTip", "Add the enum entry, arena row and unlock row."))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("Label", "Asset label"), Check(&bCreateLabel),
-						LOCTEXT("LabelTip", "Make a label, so the arena's maps are packaged."))
-				]
-				)
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("ArenaListSection", "Arena list"),
+					SNew(STextBlock).Text_Lambda([this]() { return Selected.IsValid() ? FText::FromString(Selected->Name) : LOCTEXT("NoTemplate", "None"); })
+				],
+				LOCTEXT("TemplateTip", "Arena to copy."))),
+			AEWToolUI::MakeRow(LOCTEXT("Name", "Name"),
+				AEWToolUI::EnableIf([this]() { return !IsEditing(); }, AEWToolUI::MakeTextField(&Name)),
+				LOCTEXT("NameTip", "Used in the map name. No spaces.")),
+			AEWToolUI::MakeRow(FText::GetEmpty(),
 				SNew(STextBlock)
-				.Font(FCoreStyle::GetDefaultFontStyle("Mono", 9))
-				.Text(this, &SArenaMakerPanel::GetArenaListText),
-				true)
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			Packaging
-		]
-
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			AEWToolUI::MakeSection(LOCTEXT("SettingsArea", "Settings"), AEWToolUI::MakeSettingsView(GetMutableDefault<UAEWArenaMakerSettings>()), true)
-		]);
-
-	ChildSlot
-	[
-		SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight()[ Toolbar ]
-		+ SVerticalBox::Slot().FillHeight(1.f)[ AEWToolUI::MakeBody(List, Side, &LogText, 0.45f) ]
-	];
+				.Text(this, &SArenaMakerPanel::GetPreviewText)
+				.ColorAndOpacity_Lambda([this]() { return IdProblem() ? FSlateColor(FLinearColor::Red) : FSlateColor::UseSubduedForeground(); })),
+			AEWToolUI::MakeRow(LOCTEXT("Display", "Display name"), AEWToolUI::MakeTextField(&DisplayName),
+				LOCTEXT("DisplayTip", "Name in the game. Empty = same as the name.")) })) };
+	Window.Advanced = AEWToolUI::MakeFields({
+			AEWToolUI::MakeRow(LOCTEXT("ArenaId", "Arena ID"),
+				AEWToolUI::EnableIf([this]() { return bRegister && !IsEditing(); }, AEWToolUI::MakeIdField(&ArenaId, [this]() { NextId = UAEWArenaTools::GetNextArenaId(); if (NextId >= 0) { ArenaId = NextId; } })),
+				LOCTEXT("ArenaIdTip", "0 to 254. The map is saved as <ID>_<name>.")),
+			AEWToolUI::ShowIf([this]() { return !IsEditing(); }, AEWToolUI::MakeRow(LOCTEXT("Folder", "Parent folder"), AEWToolUI::MakeTextField(&ParentFolder),
+				LOCTEXT("FolderTip", "A sub-folder named after the map is created here."))),
+			AEWToolUI::ShowIf([this]() { return !IsEditing(); }, AEWToolUI::MakeRow(LOCTEXT("Register", "Register"), AEWToolUI::MakeCheck(&bRegister),
+				LOCTEXT("RegisterTip", "Add the enum entry, arena row and unlock row."))),
+			AEWToolUI::ShowIf([this]() { return !IsEditing(); }, AEWToolUI::MakeRow(LOCTEXT("Label", "Asset label"), AEWToolUI::MakeCheck(&bCreateLabel),
+				LOCTEXT("LabelTip", "Make a label, so the arena's maps are packaged."))) });
+	Window.Packaging = Packaging;
+	Window.Settings = GetMutableDefault<UAEWArenaMakerSettings>();
+	Window.Log = &LogText;
+	ChildSlot[ AEWToolUI::MakeToolWindow(Window) ];
 
 	IAssetRegistry& AR = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
 	AddedHandle = AR.OnAssetAdded().AddSP(this, &SArenaMakerPanel::OnAssetChanged);
@@ -263,7 +135,7 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 	RenamedHandle = AR.OnAssetRenamed().AddSP(this, &SArenaMakerPanel::OnAssetRenamed);
 
 	Refresh();
-	AddLog(TEXT("Pick a template, set the ID and name, then Create arena."));
+	AddLog(TEXT("Pick a template, name the arena, then Make arena. To change one, click it in the list."));
 }
 
 void SArenaMakerPanel::OnAssetChanged(const FAssetData&)
@@ -329,11 +201,20 @@ void SArenaMakerPanel::Refresh(bool bQuiet)
 	}
 	UAEWArenaTools::GetArenaList(Arenas);
 	NextId = UAEWArenaTools::GetNextArenaId();
-	if (NextId >= 0 && (!UAEWArenaTools::IsArenaIdFree(ArenaId) || ArenaId < NextId))
+	if (!IsEditing() && NextId >= 0 && (!UAEWArenaTools::IsArenaIdFree(ArenaId) || ArenaId < NextId))
 	{
 		ArenaId = NextId;
 	}
 	CheckedId = -1;
+	if (IsEditing())
+	{
+		int32 Id = 0;
+		FString Shown;
+		if (!UAEWArenaTools::ReadArena(EditedMap, Id, Shown))
+		{
+			EditedMap.Reset();
+		}
+	}
 	Selected.Reset();
 	for (const TSharedPtr<FArenaTemplateItem>& Item : AllTemplates)
 	{
@@ -342,34 +223,28 @@ void SArenaMakerPanel::Refresh(bool bQuiet)
 			Selected = Item;
 		}
 	}
-	ApplyFilter();
-	if (ListView.IsValid())
+	if (!Selected.IsValid() && AllTemplates.Num() > 0)
 	{
-		ListView->ClearSelection();
-		if (Selected.IsValid())
+		Selected = AllTemplates[0];
+	}
+	TemplateBox->RefreshOptions();
+	TArray<FMadeItem> Items;
+	for (const FAEWArenaListEntry& Arena : Arenas)
+	{
+		FString Map = Arena.LevelName;
+		Map.Split(TEXT("."), &Map, nullptr);
+		int32 Id = 0;
+		FString Shown;
+		if (UAEWArenaTools::ReadArena(Map, Id, Shown))
 		{
-			ListView->SetSelection(Selected);
+			Items.Add({ Map, { FString::FromInt(Id), Shown, FPackageName::GetShortName(Map) } });
 		}
 	}
+	List->SetItems(Items);
+	List->Select(EditedMap);
 	if (!bQuiet || OldTemplates != AllTemplates.Num() || OldArenas != Arenas.Num() || OldNext != NextId)
 	{
 		AddLog(FString::Printf(TEXT("%d templates, %d arenas, next free arena ID %d."), AllTemplates.Num(), Arenas.Num(), NextId));
-	}
-}
-
-void SArenaMakerPanel::ApplyFilter()
-{
-	VisibleTemplates.Reset();
-	for (const TSharedPtr<FArenaTemplateItem>& Item : AllTemplates)
-	{
-		if (FilterText.IsEmpty() || Item->Name.Contains(FilterText) || Item->Folder.Contains(FilterText))
-		{
-			VisibleTemplates.Add(Item);
-		}
-	}
-	if (ListView.IsValid())
-	{
-		ListView->RequestListRefresh();
 	}
 }
 
@@ -388,6 +263,69 @@ void SArenaMakerPanel::Create()
 		ChunkId = 0;
 	}
 	Refresh();
+	if (!Result.IsEmpty() && bRegister)
+	{
+		EditMap(Result);
+	}
+}
+
+void SArenaMakerPanel::StartNew()
+{
+	EditedMap.Reset();
+	Name = TEXT("MyArena");
+	DisplayName.Reset();
+	ChunkId = 0;
+	List->Select(FString());
+	if (NextId >= 0)
+	{
+		ArenaId = NextId;
+	}
+}
+
+void SArenaMakerPanel::EditAsset(const FAssetData& Asset)
+{
+	EditMap(Asset.PackageName.ToString());
+}
+
+void SArenaMakerPanel::EditMap(const FString& Map)
+{
+	int32 Id = 0;
+	FString Shown;
+	if (!UAEWArenaTools::ReadArena(Map, Id, Shown))
+	{
+		AddLog(FString::Printf(TEXT("%s isn't an arena you made."), *FPackageName::GetShortName(Map)));
+		return;
+	}
+	EditedMap = Map;
+	Name = FPackageName::GetShortName(Map);
+	DisplayName = Shown;
+	ArenaId = Id;
+	ChunkId = 0;
+	List->Select(Map);
+	AddLog(TEXT("---- edit ") + Name);
+}
+
+void SArenaMakerPanel::SaveArena()
+{
+	AddLog(TEXT("---- save ") + Name);
+	const FString Map = EditedMap;
+	AddLog(UAEWArenaTools::SetArenaDisplayName(Map, DisplayName.TrimStartAndEnd()) ? TEXT("Done.") : TEXT("Failed - see errors above."));
+	int32 Id = 0;
+	UAEWArenaTools::ReadArena(Map, Id, DisplayName);
+	Refresh(true);
+}
+
+void SArenaMakerPanel::OpenMap()
+{
+	FString File;
+	if (GEditor->PlayWorld || !FPackageName::DoesPackageExist(EditedMap, nullptr, &File))
+	{
+		return;
+	}
+	if (FEditorFileUtils::SaveDirtyPackages(true, true, false))
+	{
+		FEditorFileUtils::LoadMap(File, false, true);
+	}
 }
 
 void SArenaMakerPanel::AddLog(const FString& Line)
@@ -395,14 +333,9 @@ void SArenaMakerPanel::AddLog(const FString& Line)
 	LogText += Line + TEXT("\n");
 }
 
-bool SArenaMakerPanel::IsRegistering() const
-{
-	return bRegister;
-}
-
 bool SArenaMakerPanel::IdProblem() const
 {
-	if (!bRegister)
+	if (!bRegister || IsEditing())
 	{
 		return false;
 	}
@@ -421,6 +354,10 @@ FString SArenaMakerPanel::MapName() const
 
 FText SArenaMakerPanel::GetPreviewText() const
 {
+	if (IsEditing())
+	{
+		return FText::Format(LOCTEXT("EditedMap", "Map: {0}"), FText::FromString(FPackageName::GetShortName(EditedMap)));
+	}
 	if (IdProblem())
 	{
 		return FText::Format(LOCTEXT("IdUsed", "Arena ID {0} is already used"), FText::AsNumber(ArenaId));
@@ -430,24 +367,7 @@ FText SArenaMakerPanel::GetPreviewText() const
 
 FText SArenaMakerPanel::GetStatusText() const
 {
-	const UAEWArenaMakerSettings* S = GetDefault<UAEWArenaMakerSettings>();
-	return FText::FromString(FString::Printf(TEXT("Templates: %d    Arena table: %s (%d rows)    Next ID: %d"),
-		AllTemplates.Num(), *S->ArenaTable.GetAssetName(), Arenas.Num(), NextId));
-}
-
-FText SArenaMakerPanel::GetArenaListText() const
-{
-	FString Out;
-	for (const FAEWArenaListEntry& A : Arenas)
-	{
-		Out += FString::Printf(TEXT("%4s  %-28s %s\n"), *A.Id, *A.LevelName, A.bSelectable ? TEXT("") : TEXT("(hidden)"));
-	}
-	return FText::FromString(Out.TrimEnd());
-}
-
-TSharedRef<ITableRow> SArenaMakerPanel::OnGenerateRow(TSharedPtr<FArenaTemplateItem> Item, const TSharedRef<STableViewBase>& Owner)
-{
-	return SNew(SArenaTemplateRow, Owner, Item);
+	return IsEditing() ? FText::FromString(TEXT("Editing arena ") + FPackageName::GetShortName(EditedMap)) : LOCTEXT("StatusNew", "New arena");
 }
 
 #undef LOCTEXT_NAMESPACE

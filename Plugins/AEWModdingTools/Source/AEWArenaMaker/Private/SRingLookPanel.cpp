@@ -130,7 +130,7 @@ namespace
 		{ TEXT("StepAngle2"), TEXT("Direction of the second steps (degrees)"), TEXT("Steps go to the nearest corner.") },
 		{ TEXT("MatUvTurn"), TEXT("Turn the mat texture (0/90/180/270)"), TEXT("Turns the mat's texture.") },
 		{ TEXT("RingSides"), TEXT("Ring sides (set by the tool)"), TEXT("Ring this look belongs to.") },
-		{ TEXT("ArenaLevelName"), TEXT("Arena level name (empty = this level)"), TEXT("e.g. 01_AEW_Dynamite") },
+		{ TEXT("ArenaLevelName"), TEXT("Arena level name (empty = this level)"), TEXT("Level this look is for.") },
 	};
 
 	const FRingLookLabel RingLookEndings[] = {

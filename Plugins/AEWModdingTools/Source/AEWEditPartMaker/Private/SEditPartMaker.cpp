@@ -4,7 +4,6 @@
 #include "NewModelImporter.h"
 
 #include "AssetThumbnail.h"
-#include "ContentBrowserModule.h"
 #include "DesktopPlatformModule.h"
 #include "EditorDirectories.h"
 #include "EditorStyleSet.h"
@@ -12,8 +11,6 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/Texture2D.h"
 #include "Framework/Application/SlateApplication.h"
-#include "IContentBrowserSingleton.h"
-#include "ISettingsModule.h"
 #include "Misc/MessageDialog.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -28,48 +25,11 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Text/STextBlock.h"
-#include "Widgets/Input/SSearchBox.h"
-#include "Widgets/Views/SListView.h"
-#include "Widgets/Views/STableRow.h"
-#include "Widgets/SNullWidget.h"
+#include "AEWMadeList.h"
 #include "AEWToolUI.h"
 #include "AEWTableUtils.h"
 
 #define LOCTEXT_NAMESPACE "AEWEditPartMaker"
-
-namespace EditPartMakerColumns
-{
-	static const FName Row(TEXT("Row"));
-	static const FName PartsID(TEXT("PartsID"));
-	static const FName Slot(TEXT("Slot"));
-	static const FName Label(TEXT("Label"));
-}
-
-class SEditPartListRow : public SMultiColumnTableRow<TSharedPtr<FEditPartListItem>>
-{
-public:
-	SLATE_BEGIN_ARGS(SEditPartListRow) {}
-	SLATE_END_ARGS()
-
-	void Construct(const FArguments& InArgs, const TSharedRef<STableViewBase>& Owner, TSharedPtr<FEditPartListItem> InItem)
-	{
-		Item = InItem;
-		SMultiColumnTableRow<TSharedPtr<FEditPartListItem>>::Construct(FSuperRowType::FArguments(), Owner);
-	}
-
-	virtual TSharedRef<SWidget> GenerateWidgetForColumn(const FName& Column) override
-	{
-		FString Text;
-		if (Column == EditPartMakerColumns::Row) Text = Item->Row;
-		else if (Column == EditPartMakerColumns::PartsID) Text = Item->PartsID;
-		else if (Column == EditPartMakerColumns::Slot) Text = Item->Slot;
-		else Text = Item->bMissing ? Item->Label + TEXT(" (files missing)") : Item->Label;
-		return SNew(SBox).Padding(FMargin(4.f, 1.f))[ SNew(STextBlock).Text(FText::FromString(Text)) ];
-	}
-
-private:
-	TSharedPtr<FEditPartListItem> Item;
-};
 
 void SEditPartMaker::Construct(const FArguments& InArgs)
 {
@@ -78,243 +38,102 @@ void SEditPartMaker::Construct(const FArguments& InArgs)
 	Request.CompatibleCategory = TEXT("---");
 	Request.WACategory = TEXT("None");
 
-	TSharedRef<SWidget> Toolbar = AEWToolUI::MakeToolbar(
-		SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("NewPart", "New part"), LOCTEXT("NewPartTip", "Empty the fields to make another part."),
-				[this]() { if (ConfirmDiscard()) StartNew(); })
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("UseSelected", "Use selected mesh"), LOCTEXT("UseSelectedTip", "Use the mesh selected in the Content Browser."),
-				[this]() { UseContentBrowserSelection(); })
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("ImportNew", "Import new model..."),
-				LOCTEXT("ImportNewTip", "Bring in a model rigged on the AEW skeleton (.fbx), with its folders, textures and materials. Put the textures in a folder called textures next to the FBX, named after the material slots: top_color, top_nrm, top_orm. Then check the fields and Make part."),
-				[this]() { ImportNewModel(); }, TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return Tables.IsUsable(); })))
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("ImportOld", "Import old mod..."),
-				LOCTEXT("ImportOldTip", "Bring in the model and materials of a packed mod that replaced a game part (.utoc). One mod: check the fields, then Make part. Several: their parts are made right away, all in the chunk set under Packaging if there is one."),
-				[this]() { ImportOldMods(); }, TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return Tables.IsUsable(); })))
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("Reload", "Reload tables"), LOCTEXT("ReloadTip", "Reload the tables named in the settings."),
-				[this]() { ReloadTables(); })
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 4, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("Check", "Check"), LOCTEXT("CheckTip", "Validate the fields without changing anything."),
-				[this]() { CheckOnly(); })
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
-		[
-			SNew(SBox).Visibility_Lambda([this]() { return IsEditing() ? EVisibility::Collapsed : EVisibility::Visible; })
-			[
-				AEWToolUI::MakePrimaryButton(LOCTEXT("MakePartButton", "Make part"), LOCTEXT("MakePartTip", "Create the WA_ asset, parts row and unlock row."),
-					[this]() { DoMake(); }, TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return Tables.IsUsable() && Request.Mesh.IsValid(); })))
-			]
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
-		[
-			SNew(SBox).Visibility_Lambda([this]() { return IsEditing() ? EVisibility::Visible : EVisibility::Collapsed; })
-			[
-				AEWToolUI::MakePrimaryButton(LOCTEXT("SavePartButton", "Save changes"), LOCTEXT("SavePartTip", "Update the part selected in the list."),
-					[this]() { DoMake(); }, TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return Tables.IsUsable() && Request.Mesh.IsValid() && !Request.SameAs(Saved); })))
-			]
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 4, 0)
-		[
-			AEWToolUI::MakeDangerButton(LOCTEXT("DeletePart", "Delete part..."),
-				LOCTEXT("DeletePartTip", "Delete the parts selected in the list: their rows, unlocks and assets. Ctrl or Shift selects several."),
-				[this]() { DeleteSelected(); }, TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return Tables.IsUsable() && ListView.IsValid() && ListView->GetNumItemsSelected() > 0; })))
-		]
-		+ SHorizontalBox::Slot().FillWidth(1.f)
-		[
-			SNullWidget::NullWidget
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 0, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("Settings", "Settings..."), LOCTEXT("SettingsTip", "Project Settings > Plugins > Edit Part Maker"),
-				[this]() { OpenSettings(); })
-		],
-		TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SEditPartMaker::GetStatusText)));
+	TArray<FName> AssetClasses = { USkeletalMesh::StaticClass()->GetFName() };
+	const FName PartsAsset = EditPartMaker::PartsAssetClass();
+	if (!PartsAsset.IsNone())
+	{
+		AssetClasses.Add(PartsAsset);
+	}
 
-	TSharedRef<SWidget> List = SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
-		[
-			SNew(SSearchBox)
-			.HintText(LOCTEXT("Search", "Filter parts"))
-			.OnTextChanged_Lambda([this](const FText& Text) { FilterText = Text.ToString(); ApplyFilter(); })
-		]
-		+ SVerticalBox::Slot().FillHeight(1.f)
-		[
-			SAssignNew(ListView, SListView<TSharedPtr<FEditPartListItem>>)
-			.ListItemsSource(&VisibleParts)
-			.SelectionMode(ESelectionMode::Multi)
-			.OnGenerateRow(this, &SEditPartMaker::OnGenerateRow)
-			.OnSelectionChanged(this, &SEditPartMaker::OnPartSelected)
-			.HeaderRow
-			(
-				SNew(SHeaderRow)
-				+ SHeaderRow::Column(EditPartMakerColumns::Row).DefaultLabel(LOCTEXT("ColRow", "Row")).FillWidth(0.35f)
-				+ SHeaderRow::Column(EditPartMakerColumns::PartsID).DefaultLabel(LOCTEXT("ColId", "Parts ID")).FillWidth(0.15f)
-				+ SHeaderRow::Column(EditPartMakerColumns::Slot).DefaultLabel(LOCTEXT("ColSlot", "Slot")).FillWidth(0.2f)
-				+ SHeaderRow::Column(EditPartMakerColumns::Label).DefaultLabel(LOCTEXT("ColLabel", "Label")).FillWidth(0.3f)
-			)
-		];
-
-	TSharedRef<SWidget> Side = AEWToolUI::MakeSidePanel(
-		SNew(SVerticalBox)
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("MeshSection", "Mesh"),
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					MakeRow(LOCTEXT("Mesh", "Skeletal mesh"),
-						SNew(SObjectPropertyEntryBox)
-						.AllowedClass(USkeletalMesh::StaticClass())
-						.ObjectPath_Lambda([this]() { return Request.Mesh.IsValid() ? Request.Mesh->GetPathName() : FString(); })
-						.OnObjectChanged_Lambda([this](const FAssetData& Asset)
-						{
-							USkeletalMesh* Mesh = Cast<USkeletalMesh>(Asset.GetAsset());
-							if (IsEditing()) Request.Mesh = Mesh;
-							else SetMesh(Mesh);
-						})
-						.ThumbnailPool(ThumbnailPool)
-						.AllowClear(true)
-						.DisplayThumbnail(true))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					MakeRow(LOCTEXT("Thumb", "Thumbnail"),
-						SNew(SObjectPropertyEntryBox)
-						.AllowedClass(UTexture2D::StaticClass())
-						.ObjectPath_Lambda([this]() { return Request.ThumbnailPath; })
-						.OnObjectChanged_Lambda([this](const FAssetData& Asset) { Request.ThumbnailPath = Asset.IsValid() ? Asset.ObjectPath.ToString() : FString(); })
-						.ThumbnailPool(ThumbnailPool)
-						.AllowClear(true))
-				]
-				+ SVerticalBox::Slot().AutoHeight()[ MakeRow(LOCTEXT("WAName", "Parts asset"),
-					SNew(SBox).IsEnabled_Lambda([this]() { return !IsEditing(); })[ MakeTextField(&Request.WAName, LOCTEXT("WANameHint", "WA_...")) ]) ])
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("RowSection", "Part"),
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()[ MakeRow(LOCTEXT("RowName", "Row name"),
-					SNew(SBox).IsEnabled_Lambda([this]() { return !IsEditing(); })[ MakeTextField(&Request.RowName, LOCTEXT("RowNameHint", "e.g. MyPart_0001")) ],
-					LOCTEXT("RowNameTip", "DataTable row name (no spaces). Can't be changed once the part is made.")) ]
-				+ SVerticalBox::Slot().AutoHeight()[ MakeRow(LOCTEXT("Label", "Menu label"), MakeTextField(&Request.Label, LOCTEXT("LabelHint", "Name shown in the CAW menu"))) ]
-				+ SVerticalBox::Slot().AutoHeight()[ MakeRow(LOCTEXT("Slot", "Edit slot"), SAssignNew(SlotCombo, STextComboBox).OptionsSource(&SlotOptions)
-					.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type) { if (V.IsValid()) Request.Slot = *V; })) ]
-				+ SVerticalBox::Slot().AutoHeight()[ MakeRow(LOCTEXT("Gender", "Gender"), SAssignNew(GenderCombo, STextComboBox).OptionsSource(&GenderOptions)
-					.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type) { if (V.IsValid()) Request.Gender = *V; })) ]
-				+ SVerticalBox::Slot().AutoHeight()[ MakeRow(LOCTEXT("Face", "Face type"), SAssignNew(FaceCombo, STextComboBox).OptionsSource(&FaceOptions)
-					.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type) { if (V.IsValid()) Request.FaceType = *V; }),
-					LOCTEXT("FaceTip", "Heads use one face type each; sharing merges them in the menu.")) ]
-				+ SVerticalBox::Slot().AutoHeight()[ MakeRow(LOCTEXT("Attire", "Attire"), SAssignNew(AttireCombo, STextComboBox).OptionsSource(&AttireOptions)
-					.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type) { if (V.IsValid()) Request.Attire = *V; })) ]
-				+ SVerticalBox::Slot().AutoHeight()[ MakeRow(LOCTEXT("WACat", "Category"), SAssignNew(WACategoryCombo, STextComboBox).OptionsSource(&WACategoryOptions)
-					.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type) { if (V.IsValid()) Request.WACategory = *V; }),
-					LOCTEXT("WACatTip", "DT_PartsCategory row: which body sections are masked. None for heads.")) ]
-				+ SVerticalBox::Slot().AutoHeight()[ MakeRow(LOCTEXT("CompatCat", "Compatible"), SAssignNew(CompatibleCombo, STextComboBox).OptionsSource(&CompatibleOptions)
-					.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type) { if (V.IsValid()) Request.CompatibleCategory = *V; }),
-					LOCTEXT("CompatTip", "CommpatiablePartsCategory. Usually ---.")) ])
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("IdSection", "IDs"),
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					MakeRow(LOCTEXT("PartsId", "Parts ID"),
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 4, 0)
-						[
-							SNew(SNumericEntryBox<int32>)
-							.AllowSpin(false)
-							.Value_Lambda([this]() { return TOptional<int32>(Request.PartsID); })
-							.OnValueChanged_Lambda([this](int32 V) { Request.PartsID = V; })
-							.OnValueCommitted_Lambda([this](int32 V, ETextCommit::Type) { Request.PartsID = V; })
-						]
-						+ SHorizontalBox::Slot().AutoWidth()
-						[
-							AEWToolUI::MakeButton(LOCTEXT("SuggestParts", "Next free"), LOCTEXT("SuggestPartsTip", "Lowest free PartsID"),
-								[this]() { SuggestIds(true, false); })
-						],
-						LOCTEXT("PartsIdTip", "Must be unique across all parts. Saved wrestlers find their parts by it."))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					MakeRow(LOCTEXT("UnlockId", "Unlock ID"),
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 4, 0)
-						[
-							SNew(SNumericEntryBox<int32>)
-							.AllowSpin(false)
-							.Value_Lambda([this]() { return TOptional<int32>(Request.UnlockID); })
-							.OnValueChanged_Lambda([this](int32 V) { Request.UnlockID = V; })
-							.OnValueCommitted_Lambda([this](int32 V, ETextCommit::Type) { Request.UnlockID = V; })
-						]
-						+ SHorizontalBox::Slot().AutoWidth()
-						[
-							AEWToolUI::MakeButton(LOCTEXT("SuggestUnlock", "Next free"), LOCTEXT("SuggestUnlockTip", "Lowest free unlock ID in the custom range"),
-								[this]() { SuggestIds(false, true); })
-						],
-						LOCTEXT("UnlockIdTip", "Gets its own default-unlocked unlock row."))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					MakeRow(LOCTEXT("Overwrite", "Update existing"),
-						SNew(SCheckBox)
-						.IsEnabled_Lambda([this]() { return !IsEditing(); })
-						.IsChecked_Lambda([this]() { return Request.bOverwrite ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-						.OnCheckStateChanged_Lambda([this](ECheckBoxState S) { Request.bOverwrite = (S == ECheckBoxState::Checked); }),
-						LOCTEXT("OverwriteTip", "Replace a row already in the parts table."))
-				])
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakePackagingSection(&Request.ChunkID, [this]() { return EditPartMaker::LabelFor(Tables, Request); })
-		]
-
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			AEWToolUI::MakeSection(LOCTEXT("SettingsArea", "Settings"), AEWToolUI::MakeSettingsView(GetMutableDefault<UEditPartMakerSettings>()), true)
-		]);
-
-	ChildSlot
-	[
-		SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight()[ Toolbar ]
-		+ SVerticalBox::Slot().FillHeight(1.f)[ AEWToolUI::MakeBody(List, Side, &LogText, 0.5f) ]
-	];
+	FToolWindow Window;
+	Window.Files = {
+		AEWToolUI::MakeButton(LOCTEXT("NewPart", "New"), LOCTEXT("NewPartTip", "Start another part."), [this]() { if (ConfirmDiscard()) StartNew(); }),
+		AEWToolUI::MakeAssetButton(LOCTEXT("Edit", "Edit..."), LOCTEXT("EditTip", "Pick a mesh or parts asset. A mesh without a part starts a new one."), AssetClasses, nullptr,
+			[this](const FAssetData& Asset) { EditAsset(Asset); }),
+		AEWToolUI::MakeButton(LOCTEXT("ImportNew", "Import model..."),
+			LOCTEXT("ImportNewTip", "Import a model rigged on the AEW skeleton (.fbx). Textures go in a textures folder next to it, named <slot>_color, _nrm and _orm."),
+			[this]() { ImportNewModel(); }, TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return Tables.IsUsable(); }))),
+		AEWToolUI::MakeButton(LOCTEXT("ImportOld", "Import old mod..."),
+			LOCTEXT("ImportOldTip", "Import packed mods that replaced a game part (.utoc). Several at once are made into parts right away."),
+			[this]() { ImportOldMods(); }, TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return Tables.IsUsable(); }))) };
+	Window.Actions = {
+		AEWToolUI::MakeOrSaveButton(LOCTEXT("MakePartButton", "Make part"), [this]() { return IsEditing(); },
+			[this]() { return Tables.IsUsable() && Request.Mesh.IsValid() && (!IsEditing() || !Request.SameAs(Saved)); }, [this]() { DoMake(); }),
+		AEWToolUI::MakeDangerButton(LOCTEXT("DeletePart", "Delete..."), LOCTEXT("DeletePartTip", "Delete the selected parts with their rows, unlocks and assets."),
+			[this]() { DeleteSelected(); }, TAttribute<bool>::Create([this]() { return Tables.IsUsable() && List->GetSelected().Num() > 0; })) };
+	Window.Maintenance = {
+		AEWToolUI::MakeButton(LOCTEXT("Reload", "Reload tables"), LOCTEXT("ReloadTip", "Read the tables again."), [this]() { ReloadTables(); }) };
+	Window.Status = TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SEditPartMaker::GetStatusText));
+	Window.List = SAssignNew(List, SMadeList)
+		.Columns({ LOCTEXT("ColId", "ID"), LOCTEXT("ColName", "Name"), LOCTEXT("ColSlot", "Slot"), LOCTEXT("ColRow", "Row") })
+		.MultiSelect(true)
+		.OnPicked([this](const FString& Row) { OnPartPicked(Row); });
+	Window.Main = {
+		AEWToolUI::MakeSection(LOCTEXT("RowSection", "Part"), AEWToolUI::MakeFields({
+			AEWToolUI::MakeRow(LOCTEXT("Mesh", "Skeletal mesh"),
+				SNew(SObjectPropertyEntryBox)
+				.AllowedClass(USkeletalMesh::StaticClass())
+				.ObjectPath_Lambda([this]() { return Request.Mesh.IsValid() ? Request.Mesh->GetPathName() : FString(); })
+				.OnObjectChanged_Lambda([this](const FAssetData& Asset)
+				{
+					USkeletalMesh* Mesh = Cast<USkeletalMesh>(Asset.GetAsset());
+					if (IsEditing()) Request.Mesh = Mesh;
+					else SetMesh(Mesh);
+				})
+				.ThumbnailPool(ThumbnailPool)
+				.AllowClear(true)
+				.DisplayThumbnail(true)),
+			AEWToolUI::MakeRow(LOCTEXT("Label", "Menu label"), AEWToolUI::MakeTextField(&Request.Label), LOCTEXT("LabelTip", "Name in the create-a-wrestler menu.")),
+			AEWToolUI::MakeRow(LOCTEXT("Slot", "Edit slot"), SAssignNew(SlotCombo, STextComboBox).OptionsSource(&SlotOptions)
+				.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type) { if (V.IsValid()) Request.Slot = *V; })),
+			AEWToolUI::MakeRow(LOCTEXT("Gender", "Gender"), SAssignNew(GenderCombo, STextComboBox).OptionsSource(&GenderOptions)
+				.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type) { if (V.IsValid()) Request.Gender = *V; })),
+			AEWToolUI::MakeRow(LOCTEXT("WACat", "Category"), SAssignNew(WACategoryCombo, STextComboBox).OptionsSource(&WACategoryOptions)
+				.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type) { if (V.IsValid()) Request.WACategory = *V; }),
+				LOCTEXT("WACatTip", "Which body sections it hides. None for heads.")),
+			AEWToolUI::MakeRow(LOCTEXT("Thumb", "Thumbnail"),
+				SNew(SObjectPropertyEntryBox)
+				.AllowedClass(UTexture2D::StaticClass())
+				.ObjectPath_Lambda([this]() { return Request.ThumbnailPath; })
+				.OnObjectChanged_Lambda([this](const FAssetData& Asset) { Request.ThumbnailPath = Asset.IsValid() ? Asset.ObjectPath.ToString() : FString(); })
+				.ThumbnailPool(ThumbnailPool)
+				.AllowClear(true)) })) };
+	Window.Advanced = AEWToolUI::MakeFields({
+			AEWToolUI::MakeRow(LOCTEXT("RowName", "Row name"),
+				AEWToolUI::EnableIf([this]() { return !IsEditing(); }, AEWToolUI::MakeTextField(&Request.RowName)),
+				LOCTEXT("RowNameTip", "No spaces. Fixed once the part is made.")),
+			AEWToolUI::MakeRow(LOCTEXT("WAName", "Parts asset"),
+				AEWToolUI::EnableIf([this]() { return !IsEditing(); }, AEWToolUI::MakeTextField(&Request.WAName)),
+				LOCTEXT("WANameTip", "Asset name, starts with WA_.")),
+			AEWToolUI::MakeRow(LOCTEXT("Face", "Face type"), SAssignNew(FaceCombo, STextComboBox).OptionsSource(&FaceOptions)
+				.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type) { if (V.IsValid()) Request.FaceType = *V; }),
+				LOCTEXT("FaceTip", "One per head.")),
+			AEWToolUI::MakeRow(LOCTEXT("Attire", "Attire"), SAssignNew(AttireCombo, STextComboBox).OptionsSource(&AttireOptions)
+				.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type) { if (V.IsValid()) Request.Attire = *V; })),
+			AEWToolUI::MakeRow(LOCTEXT("CompatCat", "Compatible"), SAssignNew(CompatibleCombo, STextComboBox).OptionsSource(&CompatibleOptions)
+				.OnSelectionChanged_Lambda([this](TSharedPtr<FString> V, ESelectInfo::Type) { if (V.IsValid()) Request.CompatibleCategory = *V; }),
+				LOCTEXT("CompatTip", "Usually ---.")),
+			AEWToolUI::MakeRow(LOCTEXT("PartsId", "Parts ID"),
+				AEWToolUI::MakeIdField(&Request.PartsID, [this]() { SuggestIds(true, false); }),
+				LOCTEXT("PartsIdTip", "Unique. Saved wrestlers find their parts by it.")),
+			AEWToolUI::MakeRow(LOCTEXT("UnlockId", "Unlock ID"),
+				AEWToolUI::MakeIdField(&Request.UnlockID, [this]() { SuggestIds(false, true); }),
+				LOCTEXT("UnlockIdTip", "Each part needs its own.")),
+			AEWToolUI::ShowIf([this]() { return !IsEditing(); }, AEWToolUI::MakeRow(LOCTEXT("Overwrite", "Update existing"), AEWToolUI::MakeCheck(&Request.bOverwrite), LOCTEXT("OverwriteTip", "Replace a part with the same row name."))) });
+	Window.Packaging = AEWToolUI::MakePackagingSection(&Request.ChunkID, [this]() { return EditPartMaker::LabelFor(Tables, Request); });
+	Window.Settings = GetMutableDefault<UEditPartMakerSettings>();
+	Window.Log = &LogText;
+	ChildSlot[ AEWToolUI::MakeToolWindow(Window) ];
 
 	GetMutableDefault<UEditPartMakerSettings>()->OnSettingChanged().AddSP(this, &SEditPartMaker::OnSettingsChanged);
 	ReloadTables();
 	Saved = Request;
-	AddLog(TEXT("Pick a skeletal mesh, check the fields, then Make part. To edit a part, select it in the list."));
-}
-
-TSharedRef<ITableRow> SEditPartMaker::OnGenerateRow(TSharedPtr<FEditPartListItem> Item, const TSharedRef<STableViewBase>& Owner)
-{
-	return SNew(SEditPartListRow, Owner, Item);
+	AddLog(TEXT("Pick a skeletal mesh, check the fields, then Make part. To change one, click it in the list."));
 }
 
 void SEditPartMaker::RefreshPartList()
 {
-	AllParts.Reset();
+	TArray<FMadeItem> Items;
 	if (Tables.Parts && Tables.Parts->GetRowStruct())
 	{
 		const UScriptStruct* Struct = Tables.Parts->GetRowStruct();
@@ -331,79 +150,33 @@ void SEditPartMaker::RefreshPartList()
 		};
 		for (const TPair<FName, uint8*>& Pair : Tables.Parts->GetRowMap())
 		{
-			TSharedPtr<FEditPartListItem> Item = MakeShared<FEditPartListItem>();
-			Item->Row = Pair.Key.ToString();
-			Item->PartsID = Read(Pair.Value, TEXT("PartsID"));
-			Item->Slot = Read(Pair.Value, TEXT("EditSlot"));
-			Item->Label = Read(Pair.Value, TEXT("Label"));
 			const FString Package = EditPartMaker::GetPartPackage(Tables, Pair.Key);
-			Item->bMissing = Package.IsEmpty() || !FPackageName::DoesPackageExist(Package);
-			AllParts.Add(Item);
+			const bool bMissing = Package.IsEmpty() || !FPackageName::DoesPackageExist(Package);
+			Items.Add({ Pair.Key.ToString(), { Read(Pair.Value, TEXT("PartsID")), Read(Pair.Value, TEXT("Label")) + (bMissing ? TEXT(" (files missing)") : TEXT("")),
+				Read(Pair.Value, TEXT("EditSlot")), Pair.Key.ToString() } });
 		}
 	}
-	ApplyFilter();
-	SelectEditedRow();
-}
-
-void SEditPartMaker::ApplyFilter()
-{
-	VisibleParts.Reset();
-	for (const TSharedPtr<FEditPartListItem>& Item : AllParts)
+	List->SetItems(Items);
+	if (IsEditing())
 	{
-		if (FilterText.IsEmpty() || Item->Row.Contains(FilterText) || Item->Label.Contains(FilterText) || Item->Slot.Contains(FilterText) || Item->PartsID.Contains(FilterText))
-		{
-			VisibleParts.Add(Item);
-		}
-	}
-	if (ListView.IsValid())
-	{
-		ListView->RequestListRefresh();
+		List->Select(EditingRow);
 	}
 }
 
-void SEditPartMaker::SelectEditedRow()
+void SEditPartMaker::OnPartPicked(const FString& Row)
 {
-	if (!ListView.IsValid() || !IsEditing())
+	if (Row == EditingRow)
 	{
 		return;
 	}
-	for (const TSharedPtr<FEditPartListItem>& Item : VisibleParts)
+	if (ConfirmDiscard())
 	{
-		if (Item->Row == EditingRow)
-		{
-			ListView->SetSelection(Item, ESelectInfo::Direct);
-			return;
-		}
+		EditRow(Row);
 	}
-}
-
-void SEditPartMaker::OnPartSelected(TSharedPtr<FEditPartListItem> Item, ESelectInfo::Type How)
-{
-	if (How == ESelectInfo::Direct || !Item.IsValid())
+	else
 	{
-		return;
+		List->Select(EditingRow);
 	}
-	RegisterActiveTimer(0.f, FWidgetActiveTimerDelegate::CreateLambda([this](double, float)
-	{
-		const TArray<TSharedPtr<FEditPartListItem>> Selected = ListView->GetSelectedItems();
-		if (Selected.Num() == 1 && Selected[0]->Row != EditingRow)
-		{
-			const FString Row = Selected[0]->Row;
-			if (ConfirmDiscard())
-			{
-				EditRow(Row);
-			}
-			else if (IsEditing())
-			{
-				SelectEditedRow();
-			}
-			else
-			{
-				ListView->ClearSelection();
-			}
-		}
-		return EActiveTimerReturnType::Stop;
-	}));
 }
 
 bool SEditPartMaker::ConfirmDiscard()
@@ -430,10 +203,7 @@ void SEditPartMaker::StartNew()
 	Request.ThumbnailPath = GetDefault<UEditPartMakerSettings>()->DefaultThumbnail.ToString();
 	ShowRequest();
 	Saved = Request;
-	if (ListView.IsValid())
-	{
-		ListView->ClearSelection();
-	}
+	List->Select(FString());
 }
 
 void SEditPartMaker::EditRow(const FString& Row)
@@ -459,19 +229,7 @@ FText SEditPartMaker::GetStatusText() const
 	{
 		return LOCTEXT("NoTables", "Tables not loaded - check Settings.");
 	}
-	return FText::FromString(FString::Printf(TEXT("Parts: %s (%d rows)    Unlock: %s (%d rows)    Mesh: %s"),
-		*Tables.Parts->GetName(), Tables.Parts->GetRowMap().Num(), *Tables.Unlock->GetName(), Tables.Unlock->GetRowMap().Num(),
-		Request.Mesh.IsValid() ? *Request.Mesh->GetName() : TEXT("(none)")));
-}
-
-TSharedRef<SWidget> SEditPartMaker::MakeRow(const FText& Label, TSharedRef<SWidget> Content, const FText& Tooltip)
-{
-	return AEWToolUI::MakeRow(Label, Content, Tooltip);
-}
-
-TSharedRef<SWidget> SEditPartMaker::MakeTextField(FString* Target, const FText& Hint)
-{
-	return AEWToolUI::MakeTextField(Target, Hint);
+	return IsEditing() ? FText::FromString(TEXT("Editing part ") + EditingRow) : LOCTEXT("StatusNew", "New part");
 }
 
 void SEditPartMaker::FillOptions(TArray<TSharedPtr<FString>>& Out, const TArray<FString>& Values, const TArray<FString>& Leading)
@@ -587,11 +345,6 @@ void SEditPartMaker::OnSettingsChanged(UObject*, FPropertyChangedEvent&)
 	ReloadTables();
 }
 
-void SEditPartMaker::OpenSettings()
-{
-	AEWToolUI::OpenSettings(GetDefault<UEditPartMakerSettings>()->GetSectionName());
-}
-
 void SEditPartMaker::SuggestIds(bool bPartsID, bool bUnlockID)
 {
 	if (!Tables.IsUsable())
@@ -606,28 +359,32 @@ void SEditPartMaker::SuggestIds(bool bPartsID, bool bUnlockID)
 	AddLog(FString::Printf(TEXT("Next free: PartsID %d, unlock ID %d"), Request.PartsID, Request.UnlockID));
 }
 
-void SEditPartMaker::UseContentBrowserSelection()
+void SEditPartMaker::EditAsset(const FAssetData& Asset)
 {
-	FContentBrowserModule& ContentBrowser = FModuleManager::LoadModuleChecked<FContentBrowserModule>("ContentBrowser");
-	TArray<FAssetData> Selected;
-	ContentBrowser.Get().GetSelectedAssets(Selected);
-	for (const FAssetData& Asset : Selected)
+	const FName Row = EditPartMaker::FindPart(Tables, Asset.PackageName);
+	if (!Row.IsNone())
 	{
-		if (USkeletalMesh* Mesh = Cast<USkeletalMesh>(Asset.GetAsset()))
+		if (EditingRow != Row.ToString() && ConfirmDiscard())
 		{
-			SetMesh(Mesh);
-			return;
+			EditRow(Row.ToString());
+			List->Select(EditingRow);
 		}
+		return;
 	}
-	AddLog(TEXT("No skeletal mesh selected in the Content Browser."));
+	if (USkeletalMesh* Mesh = Cast<USkeletalMesh>(Asset.GetAsset()))
+	{
+		SetMesh(Mesh);
+		return;
+	}
+	AddLog(FString::Printf(TEXT("%s isn't used by a part you made."), *Asset.AssetName.ToString()));
 }
 
 void SEditPartMaker::DeleteSelected()
 {
 	TArray<FName> Rows;
-	for (const TSharedPtr<FEditPartListItem>& Item : ListView->GetSelectedItems())
+	for (const FString& Row : List->GetSelected())
 	{
-		Rows.Add(FName(*Item->Row));
+		Rows.Add(FName(*Row));
 	}
 	FPartDeletePlan Plan;
 	EditPartMaker::PlanDelete(Tables, Rows, Plan);
@@ -809,17 +566,6 @@ void SEditPartMaker::ImportNewModel()
 	}
 	for (const FString& Line : Lines) AddLog(Line);
 	AddLog(bOk ? TEXT("Imported. Check the fields, then Make part.") : TEXT("Not imported - see the errors above."));
-}
-
-void SEditPartMaker::CheckOnly()
-{
-	TArray<FString> Errors;
-	TArray<FString> Warnings;
-	EditPartMaker::Validate(Tables, Request, Errors, Warnings);
-	AddLog(TEXT("---- check"));
-	for (const FString& E : Errors) AddLog(TEXT("ERROR: ") + E);
-	for (const FString& W : Warnings) AddLog(TEXT("warning: ") + W);
-	if (Errors.Num() == 0) AddLog(IsEditing() ? TEXT("OK - ready to save.") : TEXT("OK - ready to make."));
 }
 
 void SEditPartMaker::DoMake()

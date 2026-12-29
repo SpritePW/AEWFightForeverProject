@@ -435,7 +435,7 @@ UBlueprint* UAEWArenaTools::EnsureStartMarkerBlueprint(const FString& ArenaFolde
 			Arrow->SetHiddenInGame(true);
 		}
 		OvAddVariable(BP, StartNameVar, UEdGraphSchema_K2::PC_String, nullptr,
-			TEXT("ArenaMatch start to move here, e.g. PlayerStart_1on1_00."));
+			TEXT("ArenaMatch start to move here."));
 	}
 
 	UEdGraph* G = FBlueprintEditorUtils::FindEventGraph(BP);
@@ -1634,7 +1634,7 @@ UBlueprint* UAEWArenaTools::EnsureEntranceOverrideBlueprint(const FString& Arena
 		FBlueprintEditorUtils::AddMemberVariable(BP, SequenceListVar, StrType, FString::Printf(TEXT("%s,%s"), CrowdSequences, RingSequences));
 		FBlueprintEditorUtils::SetBlueprintOnlyEditableFlag(BP, SequenceListVar, false);
 		FBlueprintEditorUtils::SetBlueprintVariableMetaData(BP, SequenceListVar, nullptr, TEXT("tooltip"),
-			TEXT("Comma-separated entrance sequences, e.g. LS_000_00008_A_Ent_JonMoxley."));
+			TEXT("Entrance sequence names, separated by commas."));
 		FBlueprintEditorUtils::SetBlueprintVariableCategory(BP, SequenceListVar, nullptr, FText::FromString(TEXT("Arena Override")));
 	}
 	if (FBlueprintEditorUtils::FindNewVariableIndex(BP, ExclusionVar) == INDEX_NONE)
@@ -1670,7 +1670,7 @@ UBlueprint* UAEWArenaTools::EnsureEntranceOverrideBlueprint(const FString& Arena
 			FBlueprintEditorUtils::AddMemberVariable(BP, Key, IntArray, SwapDefaults[SwapIndex]);
 			FBlueprintEditorUtils::SetBlueprintOnlyEditableFlag(BP, Key, false);
 			FBlueprintEditorUtils::SetBlueprintVariableMetaData(BP, Key, nullptr, TEXT("tooltip"),
-				TEXT("Entrance IDs (DT_ELEntranceCutsceneAnimationData rows), e.g. 40, 104."));
+				TEXT("DT_ELEntranceCutsceneAnimationData rows, separated by commas."));
 			FBlueprintEditorUtils::SetBlueprintVariableCategory(BP, Key, nullptr, FText::FromString(TEXT("Arena Override")));
 		}
 	}
@@ -2552,7 +2552,7 @@ UBlueprint* UAEWArenaTools::EnsureWeaponMarkerBlueprint(const FString& ArenaFold
 	ClassType.PinCategory = UEdGraphSchema_K2::PC_Class;
 	ClassType.PinSubCategoryObject = AActor::StaticClass();
 	OvAddVar(BP, TargetPathVar, StrType, true, TEXT("Class path of the actor that owns the point."));
-	OvAddVar(BP, PointNameVar, StrType, true, TEXT("Point (arrow component) name, e.g. Init_10."));
+	OvAddVar(BP, PointNameVar, StrType, true, TEXT("Name of the point (arrow component)."));
 	OvAddVar(BP, PointDefaultVar, TransformType, true, TEXT("Default point position. The point moves by the offset from here to this marker."));
 	OvAddVar(BP, LastTargetVar, ActorType, false, FString());
 	OvAddVar(BP, TargetClassVar, ClassType, false, FString());

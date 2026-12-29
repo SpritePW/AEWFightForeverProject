@@ -379,20 +379,22 @@ private:
 			}), 0.5f);
 		}
 		FToolMenuOwnerScoped OwnerScoped(this);
-		AEWMenus::AddEntry(FString(), AEWMenus::ToolsSection(), 3, "AEWCookNameChunks",
+		AEWMenus::AddEntry(FString(), AEWMenus::PackagingSection(), 0, "AEWCookNameChunks",
 			LOCTEXT("NameChunks", "Package Project"),
 			LOCTEXT("NameChunksTip", "Package the project and archive its chunks."),
 			FUIAction(FExecuteAction::CreateStatic(&AEWPackaging::OpenChunkNames)));
-		AEWMenus::AddEntry(FString(), AEWMenus::ToolsSection(), 4, "AEWModRows",
+		AEWMenus::AddEntry(FString(), AEWMenus::PackagingSection(), 1, "AEWModRows",
 			LOCTEXT("ModRows", "Mod Rows"),
 			LOCTEXT("ModRowsTip", "See and set which mod owns each row of the _New tables."),
 			FUIAction(FExecuteAction::CreateStatic(&AEWOwnership::OpenPanel)));
-		AEWMenus::AddEntry(FString(), AEWMenus::ToolsSection(), 5, "AEWFixTableLinks",
+		const FString Repair(TEXT("Repair"));
+		const AEWMenus::FSection RepairSection{ TEXT("Repair"), FText::GetEmpty(), 0 };
+		AEWMenus::AddSubMenu(FString(), AEWMenus::PackagingSection(), 2, "Repair", LOCTEXT("RepairGroup", "Repair"), FText::GetEmpty());
+		AEWMenus::AddEntry(Repair, RepairSection, 0, "AEWFixTableLinks",
 			LOCTEXT("FixLinks", "Fix Broken Table Links"),
 			LOCTEXT("FixLinksTip", "Restore lost table links with dummy assets. Asks first."),
 			FUIAction(FExecuteAction::CreateStatic(&AEWDummies::FixTableLinks)));
-		AEWMenus::AddSubMenu(FString(), AEWMenus::PackagingSection(), 0, "Cook", LOCTEXT("CookGroup", "Cook"), FText::GetEmpty());
-		AEWMenus::AddEntry(TEXT("Cook"), AEWMenus::FSection{ TEXT("Tools"), FText::GetEmpty(), 0 }, 0, "AEWCookClearUnlabelledChunks",
+		AEWMenus::AddEntry(Repair, RepairSection, 1, "AEWCookClearUnlabelledChunks",
 			LOCTEXT("ClearChunks", "Clear Unlabelled Chunk Assignments"),
 			LOCTEXT("ClearChunksTip", "Find and clear chunk IDs not set by a label. Asks first."),
 			FUIAction(FExecuteAction::CreateStatic(&FAEWModdingCoreModule::ClearChunks)));

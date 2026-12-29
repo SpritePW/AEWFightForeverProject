@@ -4,7 +4,10 @@
 #include "ToolMenus.h"
 #include "Widgets/Docking/SDockTab.h"
 #include "SEntranceMaker.h"
+#include "EntranceMakerCore.h"
 #include "AEWTableUtils.h"
+#include "AEWToolUI.h"
+#include "AssetData.h"
 
 #define LOCTEXT_NAMESPACE "AEWEntranceMaker"
 
@@ -37,17 +40,25 @@ public:
 private:
 	TSharedRef<SDockTab> SpawnTab(const FSpawnTabArgs&)
 	{
-		return SNew(SDockTab).TabRole(ETabRole::NomadTab)[ SNew(SEntranceMaker) ];
+		TSharedRef<SEntranceMaker> Made = SNew(SEntranceMaker);
+		Panel = Made;
+		return SNew(SDockTab).TabRole(ETabRole::NomadTab)[ Made ];
 	}
 
 	void RegisterMenus()
 	{
 		FToolMenuOwnerScoped OwnerScoped(this);
-		AEWMenus::AddEntry(FString(), AEWMenus::ToolsSection(), 2, "OpenAEWEntranceMaker",
+		AEWMenus::AddEntry(FString(), AEWMenus::ToolsSection(), 3, "OpenAEWEntranceMaker",
 			LOCTEXT("OpenLabel", "Entrance Maker"),
 			LOCTEXT("OpenTip", "Turn an entrance FBX into a playable entrance"),
 			FUIAction(FExecuteAction::CreateLambda([]() { FGlobalTabmanager::Get()->TryInvokeTab(EntranceMakerTabName); })));
+		AEWToolUI::AddAssetEntry({ TEXT("LevelSequence"), TEXT("AnimMontage"), TEXT("AnimSequence") }, "AEWEditEntrance",
+			LOCTEXT("EditLabel", "Edit in Entrance Maker"), LOCTEXT("EditTip", "Change the entrance that uses this asset."),
+			[](const FAssetData& Asset) { return Asset.PackageName.ToString().StartsWith(EntranceMaker::Folder() + TEXT("/")); },
+			[this](const FAssetData& Asset) { AEWToolUI::EditIn(EntranceMakerTabName, Panel, Asset); });
 	}
+
+	TWeakPtr<SEntranceMaker> Panel;
 };
 
 IMPLEMENT_MODULE(FAEWEntranceMakerModule, AEWEntranceMaker)

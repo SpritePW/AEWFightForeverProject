@@ -164,39 +164,10 @@ void SChunkNamesPanel::Construct(const FArguments& InArgs)
 
 	auto HasSelection = [this]() { return Selected.IsValid(); };
 
-	TSharedRef<SWidget> Toolbar = AEWToolUI::MakeToolbar(
-		SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
-		[
-			AEWToolUI::MakePrimaryButton(LOCTEXT("Package", "Package Project"),
-				LOCTEXT("PackageTip", "Package for Windows (64-bit)."),
-				[this]() { Save(); AEWPackaging::PackageProject(); },
-				TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([]() { return !AEWStandalone::IsRunning(); })))
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
-		[
-			AEWToolUI::MakeDangerButton(LOCTEXT("StopStandalone", "Stop Packaging"),
-				LOCTEXT("StopStandaloneTip", "Stop after the current step and restore the tables."),
-				[]() { AEWStandalone::Stop(); },
-				TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([]() { return AEWStandalone::IsRunning(); })))
-		]
-
-		+ SHorizontalBox::Slot().FillWidth(1.f)
-		[
-			SNullWidget::NullWidget
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 0, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("Settings", "Settings..."), LOCTEXT("SettingsTip", "Open the plugin settings."),
-				[]() { AEWToolUI::OpenSettings(TEXT("AEWModdingSettings")); })
-		],
-		TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SChunkNamesPanel::GetStatusText)));
-
 	TSharedRef<SWidget> List = SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
 		[
 			SNew(SSearchBox)
-			.HintText(LOCTEXT("Search", "Filter chunks, names and assets"))
 			.OnTextChanged_Lambda([this](const FText& Text) { FilterText = Text.ToString(); ApplyFilter(); })
 		]
 		+ SVerticalBox::Slot().FillHeight(1.f)
@@ -226,148 +197,131 @@ void SChunkNamesPanel::Construct(const FArguments& InArgs)
 			.OnTextCommitted_Lambda([this](const FText&, ETextCommit::Type) { Save(); });
 	};
 
-	TSharedRef<SWidget> Side = AEWToolUI::MakeSidePanel(
-		SNew(SVerticalBox)
+	FToolWindow Window;
+	Window.Actions = {
+		AEWToolUI::MakePrimaryButton(LOCTEXT("Package", "Package Project"),
+			LOCTEXT("PackageTip", "Package for Windows (64-bit)."),
+			[this]() { Save(); AEWPackaging::PackageProject(); },
+			TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([]() { return !AEWStandalone::IsRunning(); }))),
+		AEWToolUI::MakeButton(LOCTEXT("EssentialsButton", "Package Default Essentials..."),
+			LOCTEXT("EssentialsButtonTip", "Package Essentials_P: every table, plus the Essential Mods."),
+			[this]() { Save(); AEWStandalone::PackageEssentials(); },
+			TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([]() { return !AEWStandalone::IsRunning(); }))),
+		AEWToolUI::MakeDangerButton(LOCTEXT("StopStandalone", "Stop Packaging"),
+			LOCTEXT("StopStandaloneTip", "Stop after the current step and restore the tables."),
+			[]() { AEWStandalone::Stop(); },
+			TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([]() { return AEWStandalone::IsRunning(); }))) };
+	Window.Status = TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SChunkNamesPanel::GetStatusText));
+	Window.List = List;
+	Window.Main = {
+		AEWToolUI::MakeSection(LOCTEXT("ChunkSection", "Chunk"),
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				AEWToolUI::MakeRow(LOCTEXT("Chunk", "Chunk"),
+					SNew(STextBlock).Text_Lambda([this]()
+					{
+						return Selected.IsValid() ? FText::FromString(FString::Printf(TEXT("pakchunk%d"), Selected->Chunk)) : LOCTEXT("PickChunk", "(pick one on the left)");
+					}))
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				AEWToolUI::MakeRow(LOCTEXT("FileName", "File name"), Field(&FChunkNameItem::Name),
+					LOCTEXT("FileNameTip", "Name the mod is shipped under. _P is added."))
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				AEWToolUI::MakeRow(LOCTEXT("ZipName", "Zip"), Field(&FChunkNameItem::Zip),
+					LOCTEXT("ZipTip", "Chunks with the same zip name share one archive."))
+			]
+),
+		AEWToolUI::MakeSection(LOCTEXT("LabelsSection", "Labels in this chunk"),
+			SNew(SBox).MaxDesiredHeight(200.f)
+			[
+				SAssignNew(LabelView, SListView<TSharedPtr<TWeakObjectPtr<UPrimaryAssetLabel>>>)
+				.ListItemsSource(&SelectedLabels)
+				.SelectionMode(ESelectionMode::None)
+				.OnGenerateRow(this, &SChunkNamesPanel::OnGenerateLabelRow)
+			]),
+		AEWToolUI::MakeSection(LOCTEXT("OutputSection", "Output"),
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				AEWToolUI::MakeRow(LOCTEXT("Folder", "Output folder"),
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 4, 0)
+					[
+						SNew(SEditableTextBox)
+						.Text_Lambda([this]() { return FText::FromString(OutputFolder); })
+						.OnTextChanged_Lambda([this](const FText& T) { OutputFolder = T.ToString(); })
+						.OnTextCommitted_Lambda([this](const FText&, ETextCommit::Type) { Save(); })
+					]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						AEWToolUI::MakeButton(LOCTEXT("Browse", "..."), LOCTEXT("BrowseTip", "Choose a folder."), [this]() { BrowseFolder(); })
+					])
+			]
 
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("ChunkSection", "Chunk"),
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("Chunk", "Chunk"),
-						SNew(STextBlock).Text_Lambda([this]()
-						{
-							return Selected.IsValid() ? FText::FromString(FString::Printf(TEXT("pakchunk%d"), Selected->Chunk)) : LOCTEXT("PickChunk", "(pick one on the left)");
-						}))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("FileName", "File name"), Field(&FChunkNameItem::Name),
-						LOCTEXT("FileNameTip", "Name the mod is shipped under. _P is added."))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("ZipName", "Zip"), Field(&FChunkNameItem::Zip),
-						LOCTEXT("ZipTip", "Chunks with the same zip name share one archive."))
-				]
-)
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("LabelsSection", "Labels in this chunk"),
-				SNew(SBox).MaxDesiredHeight(200.f)
-				[
-					SAssignNew(LabelView, SListView<TSharedPtr<TWeakObjectPtr<UPrimaryAssetLabel>>>)
-					.ListItemsSource(&SelectedLabels)
-					.SelectionMode(ESelectionMode::None)
-					.OnGenerateRow(this, &SChunkNamesPanel::OnGenerateLabelRow)
-				])
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("AssetsSection", "Assets in this chunk"),
-				SNew(SBox).MinDesiredHeight(120.f).MaxDesiredHeight(320.f)
-				[
-					SAssignNew(AssetView, SListView<TSharedPtr<FString>>)
-					.ListItemsSource(&SelectedAssets)
-					.SelectionMode(ESelectionMode::None)
-					.OnGenerateRow(this, &SChunkNamesPanel::OnGenerateAssetRow)
-				])
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("OutputSection", "Output"),
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("Folder", "Output folder"),
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 4, 0)
-						[
-							SNew(SEditableTextBox)
-							.Text_Lambda([this]() { return FText::FromString(OutputFolder); })
-							.OnTextChanged_Lambda([this](const FText& T) { OutputFolder = T.ToString(); })
-							.OnTextCommitted_Lambda([this](const FText&, ETextCommit::Type) { Save(); })
-						]
-						+ SHorizontalBox::Slot().AutoWidth()
-						[
-							AEWToolUI::MakeButton(LOCTEXT("Browse", "..."), LOCTEXT("BrowseTip", "Choose a folder."), [this]() { BrowseFolder(); })
-						])
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("Essentials", "Essentials"),
-						AEWToolUI::MakeButton(LOCTEXT("EssentialsButton", "Package Default Essentials..."),
-							LOCTEXT("EssentialsButtonTip", "Package Essentials_P: every table, plus the Essential Mods."),
-							[this]() { Save(); AEWStandalone::PackageEssentials(); },
-							TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([]() { return !AEWStandalone::IsRunning(); }))))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("Mode", "Packaging"),
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				AEWToolUI::MakeRow(LOCTEXT("Mode", "Packaging"),
+					SNew(SCheckBox)
+					.IsChecked_Lambda([]() { return AEWPackaging::Settings()->bPackageStandalone ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
+					{
+						GetMutableDefault<UAEWModdingSettings>()->bPackageStandalone = State == ECheckBoxState::Checked;
+						Save();
+					})
+					.ToolTipText(LOCTEXT("StandaloneModeTip", "Package each mod with only its own table changes. Off = one combined build."))
+					[
+						SNew(STextBlock).Text(LOCTEXT("StandaloneModeText", "Package each mod on its own"))
+					])
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				AEWToolUI::MakeRow(LOCTEXT("Auto", "After packaging"),
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
 						SNew(SCheckBox)
-						.IsChecked_Lambda([]() { return AEWPackaging::Settings()->bPackageStandalone ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+						.IsChecked_Lambda([]() { return AEWPackaging::Settings()->bRenamePackagedChunks ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 						.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
 						{
-							GetMutableDefault<UAEWModdingSettings>()->bPackageStandalone = State == ECheckBoxState::Checked;
+							GetMutableDefault<UAEWModdingSettings>()->bRenamePackagedChunks = State == ECheckBoxState::Checked;
 							Save();
 						})
-						.ToolTipText(LOCTEXT("StandaloneModeTip", "Package each mod with only its own table changes. Off = one combined build."))
+						.ToolTipText(LOCTEXT("RenameTip", "Rename chunks to their file names."))
 						[
-							SNew(STextBlock).Text(LOCTEXT("StandaloneModeText", "Package each mod on its own"))
-						])
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					AEWToolUI::MakeRow(LOCTEXT("Auto", "After packaging"),
-						SNew(SVerticalBox)
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							SNew(SCheckBox)
-							.IsChecked_Lambda([]() { return AEWPackaging::Settings()->bRenamePackagedChunks ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-							.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
-							{
-								GetMutableDefault<UAEWModdingSettings>()->bRenamePackagedChunks = State == ECheckBoxState::Checked;
-								Save();
-							})
-							.ToolTipText(LOCTEXT("RenameTip", "Rename chunks to their file names."))
-							[
-								SNew(STextBlock).Text(LOCTEXT("RenameText", "Rename automatically"))
-							]
+							SNew(STextBlock).Text(LOCTEXT("RenameText", "Rename automatically"))
 						]
-						+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0)
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0)
+					[
+						SNew(SCheckBox)
+						.IsChecked_Lambda([]() { return AEWPackaging::Settings()->bArchivePackagedChunks ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+						.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
+						{
+							GetMutableDefault<UAEWModdingSettings>()->bArchivePackagedChunks = State == ECheckBoxState::Checked;
+							Save();
+						})
+						.ToolTipText(LOCTEXT("ArchiveTip", "Put chunks into their archives."))
 						[
-							SNew(SCheckBox)
-							.IsChecked_Lambda([]() { return AEWPackaging::Settings()->bArchivePackagedChunks ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-							.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
-							{
-								GetMutableDefault<UAEWModdingSettings>()->bArchivePackagedChunks = State == ECheckBoxState::Checked;
-								Save();
-							})
-							.ToolTipText(LOCTEXT("ArchiveTip", "Put chunks into their archives."))
-							[
-								SNew(STextBlock).Text(LOCTEXT("ArchiveText", "Archive automatically"))
-							]
-						],
-						LOCTEXT("AutoTip", "Packaged chunks are moved into the output folder."))
-				])
-		]
-
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			AEWToolUI::MakeSection(LOCTEXT("SettingsArea", "Settings"), AEWToolUI::MakeSettingsView(GetMutableDefault<UAEWModdingSettings>()), true)
-		]);
-
-	ChildSlot
-	[
-		SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight()[ Toolbar ]
-		+ SVerticalBox::Slot().FillHeight(1.f)[ AEWToolUI::MakeBody(List, Side, &LogText, 0.5f) ]
-	];
+							SNew(STextBlock).Text(LOCTEXT("ArchiveText", "Archive automatically"))
+						]
+					],
+					LOCTEXT("AutoTip", "Packaged chunks are moved into the output folder."))
+			]),
+		AEWToolUI::MakeSection(LOCTEXT("AssetsSection", "Assets in this chunk"),
+			SNew(SBox).MinDesiredHeight(120.f).MaxDesiredHeight(320.f)
+			[
+				SAssignNew(AssetView, SListView<TSharedPtr<FString>>)
+				.ListItemsSource(&SelectedAssets)
+				.SelectionMode(ESelectionMode::None)
+				.OnGenerateRow(this, &SChunkNamesPanel::OnGenerateAssetRow)
+			], true) };
+	Window.Settings = GetMutableDefault<UAEWModdingSettings>();
+	Window.Log = &LogText;
+	ChildSlot[ AEWToolUI::MakeToolWindow(Window) ];
 
 	IAssetRegistry& AR = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
 	AddedHandle = AR.OnAssetAdded().AddSP(this, &SChunkNamesPanel::OnAssetChanged);
@@ -703,7 +657,7 @@ TSharedRef<ITableRow> SChunkNamesPanel::OnGenerateLabelRow(TSharedPtr<TWeakObjec
 					SNew(SNumericEntryBox<int32>)
 					.AllowSpin(false)
 					.IsEnabled(bCanMove)
-					.ToolTipText(bCanMove ? LOCTEXT("MoveLabelTip", "Chunk of this label. Type the chunk of another mod to pack them together. 1 to 11 are reserved.")
+					.ToolTipText(bCanMove ? LOCTEXT("MoveLabelTip", "Type another mod's chunk to pack them together. 1 to 11 are reserved.")
 						: LOCTEXT("FixedLabelTip", "Part of Essentials."))
 					.Value_Lambda([Label]() { return Label.IsValid() ? TOptional<int32>(Label->Rules.ChunkId) : TOptional<int32>(); })
 					.OnValueCommitted_Lambda([this, Label](int32 Value, ETextCommit::Type)

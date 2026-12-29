@@ -81,6 +81,30 @@ namespace AEWTables
 		return Out;
 	}
 
+	FString GetString(const UStruct* Struct, const void* Container, const FString& Name)
+	{
+		FProperty* Property = FindField(Struct, Name);
+		if (const FTextProperty* Text = CastField<FTextProperty>(Property))
+		{
+			return Text->GetPropertyValue_InContainer(Container).ToString();
+		}
+		if (const FStrProperty* String = CastField<FStrProperty>(Property))
+		{
+			return String->GetPropertyValue_InContainer(Container);
+		}
+		if (const FNameProperty* Id = CastField<FNameProperty>(Property))
+		{
+			return Id->GetPropertyValue_InContainer(Container).ToString();
+		}
+		return FString();
+	}
+
+	FString GetPath(const UStruct* Struct, const void* Container, const FString& Name)
+	{
+		const FString Path = FPackageName::ExportTextPathToObjectPath(GetAsText(Struct, Container, Name).Replace(TEXT("\""), TEXT("")));
+		return Path == TEXT("None") ? FString() : Path;
+	}
+
 	UEnum* GetEnum(FProperty* Property, FNumericProperty*& OutUnderlying)
 	{
 		OutUnderlying = nullptr;
@@ -417,6 +441,30 @@ namespace AEWTables
 		Table->AddRow(RowName, Row.AsRow());
 		Table->MarkPackageDirty();
 		FDataTableEditorUtils::BroadcastPostChange(Table, FDataTableEditorUtils::EDataTableChangeInfo::RowList);
+	}
+}
+
+namespace AEWPaths
+{
+	FString ObjectPath(const FString& PackageName)
+	{
+		return PackageName + TEXT(".") + FPackageName::GetShortName(PackageName);
+	}
+
+	FString NormDir(FString Folder)
+	{
+		Folder.TrimStartAndEndInline();
+		Folder.ReplaceInline(TEXT("\\"), TEXT("/"));
+		while (Folder.EndsWith(TEXT("/")))
+		{
+			Folder.LeftChopInline(1);
+		}
+		return Folder;
+	}
+
+	bool IsUnder(const FString& Path, const FString& Folder)
+	{
+		return Path == Folder || Path.StartsWith(Folder + TEXT("/"));
 	}
 }
 

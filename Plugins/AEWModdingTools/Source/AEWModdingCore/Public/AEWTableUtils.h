@@ -21,6 +21,9 @@ namespace AEWTables
 	AEWMODDINGCORE_API bool SetByText(const UStruct* Struct, void* Container, const FString& Name, const FString& Text);
 	AEWMODDINGCORE_API FString GetAsText(const UStruct* Struct, const void* Container, const FString& Name);
 
+	AEWMODDINGCORE_API FString GetString(const UStruct* Struct, const void* Container, const FString& Name);
+	AEWMODDINGCORE_API FString GetPath(const UStruct* Struct, const void* Container, const FString& Name);
+
 	AEWMODDINGCORE_API UEnum* GetEnum(FProperty* Property, FNumericProperty*& OutUnderlying);
 	AEWMODDINGCORE_API bool GetInt(const UStruct* Struct, const void* Container, const FString& Name, int64& Out);
 	AEWMODDINGCORE_API bool SetInt(const UStruct* Struct, void* Container, const FString& Name, int64 Value);
@@ -61,6 +64,13 @@ namespace AEWTables
 	};
 
 	AEWMODDINGCORE_API void ReplaceRow(UDataTable* Table, FName RowName, const FRowBuffer& Row);
+}
+
+namespace AEWPaths
+{
+	AEWMODDINGCORE_API FString ObjectPath(const FString& PackageName);
+	AEWMODDINGCORE_API FString NormDir(FString Folder);
+	AEWMODDINGCORE_API bool IsUnder(const FString& Path, const FString& Folder);
 }
 
 namespace AEWMenus

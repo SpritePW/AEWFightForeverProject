@@ -1,5 +1,4 @@
 #include "Modules/ModuleManager.h"
-#include "ContentBrowserMenuContexts.h"
 #include "Engine/SkeletalMesh.h"
 #include "Framework/Docking/TabManager.h"
 #include "Framework/Application/SlateApplication.h"
@@ -11,6 +10,7 @@
 #include "CustomModel.h"
 #include "ModelCloth.h"
 #include "AEWTableUtils.h"
+#include "AEWToolUI.h"
 #include "AssetRegistryModule.h"
 
 #define LOCTEXT_NAMESPACE "AEWEditPartMaker"
@@ -86,26 +86,7 @@ private:
 	{
 		TSharedRef<SEditPartMaker> Panel = SNew(SEditPartMaker);
 		Panel_ = Panel;
-		if (PendingMesh.IsValid())
-		{
-			Panel->SetMesh(PendingMesh.Get());
-			PendingMesh.Reset();
-		}
 		return SNew(SDockTab).TabRole(ETabRole::NomadTab)[Panel];
-	}
-
-	void OpenWith(USkeletalMesh* Mesh)
-	{
-		PendingMesh = Mesh;
-		FGlobalTabmanager::Get()->TryInvokeTab(EditPartMakerTabName);
-		if (TSharedPtr<SEditPartMaker> Panel = Panel_.Pin())
-		{
-			if (PendingMesh.IsValid())
-			{
-				Panel->SetMesh(PendingMesh.Get());
-			}
-		}
-		PendingMesh.Reset();
 	}
 
 	void RegisterMenus()
@@ -117,41 +98,19 @@ private:
 			LOCTEXT("OpenTip", "Make new CAW parts"),
 			FUIAction(FExecuteAction::CreateLambda([]() { FGlobalTabmanager::Get()->TryInvokeTab(EditPartMakerTabName); })));
 
-		if (UToolMenu* AssetMenu = UToolMenus::Get()->ExtendMenu("ContentBrowser.AssetContextMenu.SkeletalMesh"))
+		TArray<FName> Classes = { USkeletalMesh::StaticClass()->GetFName() };
+		const FName PartsAsset = EditPartMaker::PartsAssetClass();
+		if (!PartsAsset.IsNone())
 		{
-			FToolMenuSection& Section = AssetMenu->FindOrAddSection("GetAssetActions");
-			Section.AddDynamicEntry("AEWMakePart", FNewToolMenuSectionDelegate::CreateLambda([this](FToolMenuSection& InSection)
-			{
-				const UContentBrowserAssetContextMenuContext* Context = InSection.FindContext<UContentBrowserAssetContextMenuContext>();
-				if (!Context)
-				{
-					return;
-				}
-				TWeakObjectPtr<USkeletalMesh> Mesh;
-				for (const TWeakObjectPtr<UObject>& Object : Context->SelectedObjects)
-				{
-					if (USkeletalMesh* Candidate = Cast<USkeletalMesh>(Object.Get()))
-					{
-						Mesh = Candidate;
-						break;
-					}
-				}
-				if (!Mesh.IsValid())
-				{
-					return;
-				}
-				InSection.AddMenuEntry("AEWMakePart",
-					LOCTEXT("MakeLabel", "Make AEW edit part..."),
-					LOCTEXT("MakeTip", "Open the Edit Part Maker with this mesh"),
-					FSlateIcon(),
-					FUIAction(FExecuteAction::CreateLambda([this, Mesh]() { OpenWith(Mesh.Get()); })));
-			}));
+			Classes.Add(PartsAsset);
 		}
+		AEWToolUI::AddAssetEntry(Classes, "AEWMakePart", LOCTEXT("EditLabel", "Edit in Edit Part Maker"),
+			LOCTEXT("EditTip", "Edit the part that uses this asset, or make one from a mesh."), nullptr,
+			[this](const FAssetData& Asset) { AEWToolUI::EditIn(EditPartMakerTabName, Panel_, Asset); });
 	}
 
 	FDelegateHandle FilesLoaded;
 	TWeakPtr<SEditPartMaker> Panel_;
-	TWeakObjectPtr<USkeletalMesh> PendingMesh;
 };
 
 IMPLEMENT_MODULE(FAEWEditPartMakerModule, AEWEditPartMaker)

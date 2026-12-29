@@ -1395,7 +1395,7 @@ namespace
 		AddCount(LOCTEXT("OptRows", "Rows"), LOCTEXT("OptRowsTip", "Number of rows."), &FFillOptions::Rows);
 		AddRow(LOCTEXT("OptSeat", "Seat gap"), LOCTEXT("OptSeatTip", "Gap between people in a row (cm). 0 = spread evenly."), &FFillOptions::Seat, 1.f, 0.f, 1000.f, 5.f);
 		AddRow(LOCTEXT("OptRow", "Row gap"), LOCTEXT("OptRowTip", "Gap between rows (cm). 0 = spread evenly."), &FFillOptions::Row, 1.f, 0.f, 1000.f, 5.f);
-		AddRow(LOCTEXT("OptCurve", "Curve"), LOCTEXT("OptCurveTip", "Bend rows into an arc (degrees). 0 = straight, negative curves the other way."), &FFillOptions::Curve, 1.f, -270.f, 270.f, 1.f);
+		AddRow(LOCTEXT("OptCurve", "Curve"), LOCTEXT("OptCurveTip", "Bend rows into an arc (degrees). 0 = straight."), &FFillOptions::Curve, 1.f, -270.f, 270.f, 1.f);
 		AddRow(LOCTEXT("OptFill", "Fill %"), LOCTEXT("OptFillTip", "Share of spots that get someone."), &FFillOptions::Fill, 100.f, 0.f, 100.f, 1.f);
 		AddRow(LOCTEXT("OptStraight", "Straightness %"), LOCTEXT("OptStraightTip", "100 = in line; lower scatters people."), &FFillOptions::Straight, 100.f, 0.f, 100.f, 1.f);
 		AddRow(LOCTEXT("OptSlope", "Max slope"), LOCTEXT("OptSlopeTip", "Steepest surface people stand on (degrees)."), &FFillOptions::Slope, 1.f, 0.f, 60.f, 1.f);

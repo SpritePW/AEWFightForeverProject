@@ -1,7 +1,9 @@
 #include "SEntranceMaker.h"
 #include "EntranceMakerSettings.h"
+#include "AEWMadeList.h"
 #include "AEWToolUI.h"
 
+#include "AssetData.h"
 #include "AssetThumbnail.h"
 #include "DesktopPlatformModule.h"
 #include "Engine/DataTable.h"
@@ -21,198 +23,83 @@
 
 void SEntranceMaker::Construct(const FArguments& InArgs)
 {
-	const UEntranceMakerSettings* Settings = GetDefault<UEntranceMakerSettings>();
 	ThumbnailPool = MakeShareable(new FAssetThumbnailPool(8));
-	Request.Location = Settings->DefaultLocation;
-	Request.Yaw = Settings->DefaultYaw;
-	Request.TemplateSequence = Settings->TemplateSequence.ToString();
 
-	TSharedRef<SWidget> Toolbar = AEWToolUI::MakeToolbar(
-		SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("Browse", "Pick FBX..."), LOCTEXT("BrowseTip", "Choose the FBX exported from Blender."),
-				[this]() { BrowseFbx(); })
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("Reload", "Reload tables"), LOCTEXT("ReloadTip", "Reload the tables named in the settings."),
-				[this]() { ReloadTables(); })
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 4, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("Check", "Check"), LOCTEXT("CheckTip", "Validate the fields without changing anything."),
-				[this]() { CheckOnly(); })
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)
-		[
-			AEWToolUI::MakePrimaryButton(LOCTEXT("Make", "Make entrance"),
-				LOCTEXT("MakeTip", "Create the animation, montage, sequence and table rows."),
-				[this]() { DoMake(); }, TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([this]() { return Tables.IsUsable() && !Request.FbxFile.IsEmpty(); })))
-		]
-		+ SHorizontalBox::Slot().FillWidth(1.f)
-		[
-			SNullWidget::NullWidget
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(16, 0, 0, 0)
-		[
-			AEWToolUI::MakeButton(LOCTEXT("Settings", "Settings..."), LOCTEXT("SettingsTip", "Project Settings > Plugins > Entrance Maker"),
-				[this]() { AEWToolUI::OpenSettings(GetDefault<UEntranceMakerSettings>()->GetSectionName()); })
-		],
-		TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SEntranceMaker::GetStatusText)));
-
-	auto Row = [](const FText& Label, TSharedRef<SWidget> Content, const FText& Tip = FText::GetEmpty())
-	{
-		return AEWToolUI::MakeRow(Label, Content, Tip);
-	};
-
-	TSharedRef<SWidget> Side = AEWToolUI::MakeSidePanel(
-		SNew(SVerticalBox)
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("AnimSection", "Animation"),
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
+	FToolWindow Window;
+	Window.Files = {
+		AEWToolUI::MakeButton(LOCTEXT("New", "New"), LOCTEXT("NewTip", "Start another entrance."), [this]() { StartNew(); }),
+		AEWToolUI::MakeAssetButton(LOCTEXT("Edit", "Edit..."), LOCTEXT("EditTip", "Pick an entrance you made."), { TEXT("LevelSequence") },
+			[this](const FAssetData& Asset) { return !EntranceMaker::FindEntrance(Tables, Asset.PackageName).IsNone(); },
+			[this](const FAssetData& Asset) { EditAsset(Asset); }) };
+	Window.Actions = {
+		AEWToolUI::MakeOrSaveButton(LOCTEXT("Make", "Make entrance"), [this]() { return Request.bEditing; },
+			[this]() { return Tables.IsUsable() && (Request.bEditing || !Request.FbxFile.IsEmpty()); }, [this]() { DoMake(); }) };
+	Window.Maintenance = {
+		AEWToolUI::MakeButton(LOCTEXT("Reload", "Reload tables"), LOCTEXT("ReloadTip", "Read the tables again."), [this]() { ReloadTables(); }) };
+	Window.Status = TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SEntranceMaker::GetStatusText));
+	Window.List = SAssignNew(List, SMadeList)
+		.Columns({ LOCTEXT("ColId", "ID"), LOCTEXT("ColName", "Name"), LOCTEXT("ColAsset", "Assets") })
+		.OnPicked([this](const FString& Key) { EditRow(FName(*Key)); });
+	Window.Main = {
+		AEWToolUI::MakeSection(LOCTEXT("EntranceSection", "Entrance"), AEWToolUI::MakeFields({
+			AEWToolUI::MakeRow(LOCTEXT("Fbx", "FBX file"),
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 4, 0)
 				[
-					Row(LOCTEXT("Fbx", "FBX file"),
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 4, 0)
-						[
-							AEWToolUI::MakeTextField(&Request.FbxFile, LOCTEXT("FbxHint", "Exported by the Blender add-on"))
-						]
-						+ SHorizontalBox::Slot().AutoWidth()
-						[
-							AEWToolUI::MakeButton(LOCTEXT("Dots", "..."), LOCTEXT("DotsTip", "Pick the FBX"), [this]() { BrowseFbx(); })
-						])
+					AEWToolUI::MakeTextField(&Request.FbxFile)
 				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0)
+				+ SHorizontalBox::Slot().AutoWidth()
 				[
-					SNew(STextBlock)
-					.AutoWrapText(true)
-					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
-					.Text(this, &SEntranceMaker::GetSidecarText)
-				])
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("EntranceSection", "Entrance"),
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()[ Row(LOCTEXT("Display", "Menu name"), AEWToolUI::MakeTextField(&Request.DisplayName, LOCTEXT("DisplayHint", "e.g. The Rock (2K)")),
-					LOCTEXT("DisplayTip", "Name shown in the entrance menu.")) ]
-				+ SVerticalBox::Slot().AutoHeight()[ Row(LOCTEXT("Short", "Asset name"), AEWToolUI::MakeTextField(&Request.ShortName, LOCTEXT("ShortHint", "e.g. TheRock2K")),
-					LOCTEXT("ShortTip", "Letters and digits only. Used in the asset names.")) ]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					Row(LOCTEXT("EntranceId", "Entrance ID"),
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 4, 0)[ MakeNumber(&Request.EntranceID) ]
-						+ SHorizontalBox::Slot().AutoWidth()[ AEWToolUI::MakeButton(LOCTEXT("NextE", "Next free"), LOCTEXT("NextETip", "Lowest unused entrance row number in the mod range"), [this]() { SuggestIds(true, false); }) ],
-						LOCTEXT("EntranceIdTip", "Row name of the entrance table; also the folder 000_<ID>."))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					Row(LOCTEXT("UnlockId", "Unlock ID"),
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 4, 0)[ MakeNumber(&Request.UnlockID) ]
-						+ SHorizontalBox::Slot().AutoWidth()[ AEWToolUI::MakeButton(LOCTEXT("NextU", "Next free"), LOCTEXT("NextUTip", "Lowest unused unlock ID in the mod range"), [this]() { SuggestIds(false, true); }) ],
-						LOCTEXT("UnlockIdTip", "Each entrance needs its own unlock item."))
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					Row(LOCTEXT("Overwrite", "Update existing"),
-						SNew(SCheckBox)
-						.IsChecked_Lambda([this]() { return Request.bOverwrite ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-						.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { Request.bOverwrite = State == ECheckBoxState::Checked; }),
-						LOCTEXT("OverwriteTip", "Replace the entrance that has this ID."))
-				])
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("PlaceSection", "Placement"),
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()[ Row(LOCTEXT("LocX", "Location X"), MakeFloat(&Request.Location.X), LOCTEXT("LocXTip", "Start X from the Blender add-on")) ]
-				+ SVerticalBox::Slot().AutoHeight()[ Row(LOCTEXT("LocY", "Location Y"), MakeFloat(&Request.Location.Y)) ]
-				+ SVerticalBox::Slot().AutoHeight()[ Row(LOCTEXT("LocZ", "Location Z"), MakeFloat(&Request.Location.Z), LOCTEXT("LocZTip", "87 = feet on the stage")) ]
-				+ SVerticalBox::Slot().AutoHeight()[ Row(LOCTEXT("Yaw", "Yaw"), MakeFloat(&Request.Yaw), LOCTEXT("YawTip", "180 = facing the ring")) ])
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("SeqSection", "Sequence"),
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					Row(LOCTEXT("Template", "Template"),
-						SNew(SObjectPropertyEntryBox)
-						.AllowedClass(ULevelSequence::StaticClass())
-						.ObjectPath_Lambda([this]() { return Request.TemplateSequence; })
-						.OnObjectChanged_Lambda([this](const FAssetData& Asset)
-						{
-							Request.TemplateSequence = Asset.IsValid() ? Asset.ObjectPath.ToString() : FString();
-							UEntranceMakerSettings* Mutable = GetMutableDefault<UEntranceMakerSettings>();
-							Mutable->TemplateSequence = FSoftObjectPath(Request.TemplateSequence);
-							Mutable->UpdateDefaultConfigFile();
-						})
-						.ThumbnailPool(ThumbnailPool)
-						.AllowClear(true),
-						LOCTEXT("TemplateTip", "Copied and stretched to the animation length; the fade-out moves to the end."))
-				])
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakeSection(LOCTEXT("PlanSection", "Will create"),
-				SNew(STextBlock)
+					AEWToolUI::MakeButton(LOCTEXT("Dots", "..."), LOCTEXT("DotsTip", "Pick the FBX exported by the Blender add-on."), [this]() { BrowseFbx(); })
+				]),
+			SNew(STextBlock)
 				.AutoWrapText(true)
-				.Text(this, &SEntranceMaker::GetPlanText))
-		]
-
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			AEWToolUI::MakePackagingSection(&Request.ChunkID, [this]()
-			{
-				return Request.ShortName.IsEmpty() || Request.EntranceID <= 0 ? FString()
-					: EntranceMaker::FolderFor(Request) / (TEXT("PAL_") + EntranceMaker::AssetBase(Request));
-			})
-		]
-
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			AEWToolUI::MakeSection(LOCTEXT("SettingsArea", "Settings"), AEWToolUI::MakeSettingsView(GetMutableDefault<UEntranceMakerSettings>()), true)
-		]);
-
-	ChildSlot
-	[
-		SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight()[ Toolbar ]
-		+ SVerticalBox::Slot().FillHeight(1.f)[ AEWToolUI::MakeBody(nullptr, Side, &LogText) ]
-	];
+				.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+				.Text(this, &SEntranceMaker::GetSidecarText),
+			AEWToolUI::MakeRow(LOCTEXT("Display", "Menu name"), AEWToolUI::MakeTextField(&Request.DisplayName),
+				LOCTEXT("DisplayTip", "Name shown in the entrance menu.")),
+			AEWToolUI::MakeRow(LOCTEXT("Short", "Asset name"),
+				AEWToolUI::EnableIf([this]() { return !Request.bEditing; }, AEWToolUI::MakeTextField(&Request.ShortName)),
+				LOCTEXT("ShortTip", "Letters and digits only.")),
+			AEWToolUI::MakeRow(LOCTEXT("Template", "Template"),
+				SNew(SObjectPropertyEntryBox)
+				.IsEnabled_Lambda([this]() { return !Request.bEditing; })
+				.AllowedClass(ULevelSequence::StaticClass())
+				.ObjectPath_Lambda([this]() { return Request.TemplateSequence; })
+				.OnObjectChanged_Lambda([this](const FAssetData& Asset)
+				{
+					Request.TemplateSequence = Asset.IsValid() ? Asset.ObjectPath.ToString() : FString();
+					UEntranceMakerSettings* Mutable = GetMutableDefault<UEntranceMakerSettings>();
+					Mutable->TemplateSequence = FSoftObjectPath(Request.TemplateSequence);
+					Mutable->UpdateDefaultConfigFile();
+				})
+				.ThumbnailPool(ThumbnailPool)
+				.AllowClear(true),
+				LOCTEXT("TemplateTip", "Sequence to copy. Stretched to the animation.")) })) };
+	Window.Advanced = AEWToolUI::MakeFields({
+			AEWToolUI::MakeRow(LOCTEXT("LocX", "Location X"), AEWToolUI::MakeFloat(&Request.Location.X), LOCTEXT("LocXTip", "Start X from the Blender add-on.")),
+			AEWToolUI::MakeRow(LOCTEXT("LocY", "Location Y"), AEWToolUI::MakeFloat(&Request.Location.Y)),
+			AEWToolUI::MakeRow(LOCTEXT("LocZ", "Location Z"), AEWToolUI::MakeFloat(&Request.Location.Z), LOCTEXT("LocZTip", "87 = feet on the stage.")),
+			AEWToolUI::MakeRow(LOCTEXT("Yaw", "Yaw"), AEWToolUI::MakeFloat(&Request.Yaw), LOCTEXT("YawTip", "180 = facing the ring.")),
+			AEWToolUI::MakeRow(LOCTEXT("EntranceId", "Entrance ID"),
+				AEWToolUI::EnableIf([this]() { return !Request.bEditing; }, AEWToolUI::MakeIdField(&Request.EntranceID, [this]() { SuggestIds(true, false); })),
+				LOCTEXT("EntranceIdTip", "Row in the entrance table.")),
+			AEWToolUI::MakeRow(LOCTEXT("UnlockId", "Unlock ID"),
+				AEWToolUI::EnableIf([this]() { return !Request.bEditing; }, AEWToolUI::MakeIdField(&Request.UnlockID, [this]() { SuggestIds(false, true); })),
+				LOCTEXT("UnlockIdTip", "Each entrance needs its own.")) });
+	Window.Packaging = AEWToolUI::MakePackagingSection(&Request.ChunkID, [this]()
+	{
+		return Request.ShortName.IsEmpty() || Request.EntranceID <= 0 ? FString()
+			: EntranceMaker::FolderFor(Request) / (TEXT("PAL_") + EntranceMaker::AssetBase(Request));
+	});
+	Window.Settings = GetMutableDefault<UEntranceMakerSettings>();
+	Window.Log = &LogText;
+	ChildSlot[ AEWToolUI::MakeToolWindow(Window) ];
 
 	GetMutableDefault<UEntranceMakerSettings>()->OnSettingChanged().AddSP(this, &SEntranceMaker::OnSettingsChanged);
 	ReloadTables();
-	SuggestIds();
-	AddLog(TEXT("Pick the FBX from the Blender add-on, name the entrance, then Make entrance."));
-}
-
-TSharedRef<SWidget> SEntranceMaker::MakeNumber(int32* Target)
-{
-	return SNew(SNumericEntryBox<int32>)
-		.AllowSpin(false)
-		.Value_Lambda([Target]() { return TOptional<int32>(*Target); })
-		.OnValueChanged_Lambda([Target](int32 V) { *Target = V; })
-		.OnValueCommitted_Lambda([Target](int32 V, ETextCommit::Type) { *Target = V; });
-}
-
-TSharedRef<SWidget> SEntranceMaker::MakeFloat(float* Target)
-{
-	return SNew(SNumericEntryBox<float>)
-		.AllowSpin(false)
-		.Value_Lambda([Target]() { return TOptional<float>(*Target); })
-		.OnValueChanged_Lambda([Target](float V) { *Target = V; })
-		.OnValueCommitted_Lambda([Target](float V, ETextCommit::Type) { *Target = V; });
+	StartNew();
+	AddLog(TEXT("Pick the FBX, name the entrance, then Make entrance. To change one, click it in the list."));
 }
 
 void SEntranceMaker::AddLog(const FString& Line)
@@ -238,6 +125,21 @@ void SEntranceMaker::ReloadTables()
 		AddLog(FString::Printf(TEXT("Tables loaded: %s (%d rows), %s (%d rows)."),
 			*Tables.Entrance->GetName(), Tables.Entrance->GetRowMap().Num(), *Tables.Unlock->GetName(), Tables.Unlock->GetRowMap().Num()));
 	}
+	RefreshList();
+}
+
+void SEntranceMaker::RefreshList()
+{
+	TArray<FMadeItem> Items;
+	for (const FName Row : EntranceMaker::MadeEntrances(Tables))
+	{
+		FEntranceRequest Made;
+		if (EntranceMaker::ReadEntrance(Tables, Row, Made))
+		{
+			Items.Add({ Row.ToString(), { Row.ToString(), Made.DisplayName, Made.ShortName } });
+		}
+	}
+	List->SetItems(Items);
 }
 
 void SEntranceMaker::SuggestIds(bool bEntrance, bool bUnlock)
@@ -286,7 +188,7 @@ void SEntranceMaker::SetFbx(const FString& File)
 	}
 	else
 	{
-		AddLog(TEXT("warning: no .json next to the FBX; set Location X to the Start X shown in the Blender add-on."));
+		AddLog(TEXT("warning: no .json next to the FBX; set Location X (Advanced) to the Start X shown in the Blender add-on."));
 	}
 	if (Request.ShortName.IsEmpty())
 	{
@@ -296,31 +198,66 @@ void SEntranceMaker::SetFbx(const FString& File)
 	}
 }
 
-void SEntranceMaker::CheckOnly()
+void SEntranceMaker::StartNew()
 {
-	TArray<FString> Errors;
-	TArray<FString> Warnings;
-	EntranceMaker::Validate(Tables, Request, Errors, Warnings);
-	AddLog(TEXT("---- check"));
-	for (const FString& E : Errors) AddLog(TEXT("ERROR: ") + E);
-	for (const FString& W : Warnings) AddLog(TEXT("warning: ") + W);
-	if (Errors.Num() == 0)
+	const UEntranceMakerSettings* Settings = GetDefault<UEntranceMakerSettings>();
+	Request = FEntranceRequest();
+	Request.Location = Settings->DefaultLocation;
+	Request.Yaw = Settings->DefaultYaw;
+	Request.TemplateSequence = Settings->TemplateSequence.ToString();
+	Sidecar = FEntranceSidecar();
+	SuggestIds();
+	List->Select(FString());
+}
+
+void SEntranceMaker::EditAsset(const FAssetData& Asset)
+{
+	const FName Row = EntranceMaker::FindEntrance(Tables, Asset.PackageName);
+	if (Row.IsNone())
 	{
-		AddLog(TEXT("OK - ready to make."));
+		AddLog(FString::Printf(TEXT("%s isn't used by an entrance you made."), *Asset.AssetName.ToString()));
+		return;
+	}
+	EditRow(Row);
+}
+
+void SEntranceMaker::EditRow(FName Row)
+{
+	StartNew();
+	if (EntranceMaker::ReadEntrance(Tables, Row, Request))
+	{
+		List->Select(Row.ToString());
+		AddLog(FString::Printf(TEXT("---- edit entrance %s \"%s\""), *Row.ToString(), *Request.DisplayName));
 	}
 }
 
 void SEntranceMaker::DoMake()
 {
-	AddLog(TEXT("---- make ") + Request.DisplayName);
 	TArray<FString> Log;
-	const bool bOk = EntranceMaker::MakeEntrance(Tables, Request, Log);
+	bool bOk = false;
+	if (Request.bEditing && Request.FbxFile.IsEmpty())
+	{
+		AddLog(TEXT("---- save ") + Request.DisplayName);
+		bOk = EntranceMaker::SaveFields(Tables, Request, Log);
+	}
+	else
+	{
+		AddLog(TEXT("---- make ") + Request.DisplayName);
+		bOk = EntranceMaker::MakeEntrance(Tables, Request, Log);
+		if (bOk)
+		{
+			Log.Add(TEXT("In game: pick the entrance in Create > Entrance (it is unlocked)."));
+		}
+	}
 	for (const FString& Line : Log) AddLog(Line);
 	if (bOk)
 	{
-		AddLog(TEXT("In game: pick the entrance in Create > Entrance (it is unlocked)."));
 		Request.bOverwrite = true;
+		Request.bEditing = true;
 		Request.ChunkID = 0;
+		Request.FbxFile.Reset();
+		RefreshList();
+		List->Select(FString::FromInt(Request.EntranceID));
 	}
 }
 
@@ -335,34 +272,21 @@ FText SEntranceMaker::GetStatusText() const
 	{
 		return LOCTEXT("NoTables", "Tables not loaded - check Settings.");
 	}
-	return FText::FromString(FString::Printf(TEXT("Entrances: %s (%d rows)    Unlocks: %s (%d rows)"),
-		*Tables.Entrance->GetName(), Tables.Entrance->GetRowMap().Num(), *Tables.Unlock->GetName(), Tables.Unlock->GetRowMap().Num()));
+	return Request.bEditing ? FText::FromString(FString::Printf(TEXT("Editing entrance %d"), Request.EntranceID))
+		: LOCTEXT("StatusNew", "New entrance");
 }
 
 FText SEntranceMaker::GetSidecarText() const
 {
 	if (Request.FbxFile.IsEmpty())
 	{
-		return LOCTEXT("NoFbx", "No FBX picked.");
+		return Request.bEditing ? LOCTEXT("KeepAnimation", "Keeps its animation unless you pick a new FBX.") : LOCTEXT("NoFbx", "No FBX picked.");
 	}
 	if (!Sidecar.bValid)
 	{
-		return LOCTEXT("NoSidecar", "No .json from the Blender add-on next to this FBX: set Location X yourself.");
+		return LOCTEXT("NoSidecar", "No .json from the Blender add-on next to this FBX: set Location X under Advanced.");
 	}
 	return FText::FromString(FString::Printf(TEXT("From the add-on: %s, %.1f s, Start X %.0f"), *Sidecar.Sections, Sidecar.Seconds, Sidecar.StartX));
-}
-
-FText SEntranceMaker::GetPlanText() const
-{
-	if (Request.ShortName.IsEmpty() || Request.EntranceID <= 0)
-	{
-		return LOCTEXT("NoPlan", "Set the asset name and IDs.");
-	}
-	const FString Folder = EntranceMaker::FolderFor(Request);
-	const FString Base = EntranceMaker::AssetBase(Request);
-	return FText::FromString(FString::Printf(
-		TEXT("%s/\n  LS_%s\n  FBX/A_%s\n  FBX/AM_%s\n  PAL_%s\nEntrance row %d, unlock row Item%d"),
-		*Folder, *Base, *Base, *Base, *Base, Request.EntranceID, Request.UnlockID));
 }
 
 #undef LOCTEXT_NAMESPACE

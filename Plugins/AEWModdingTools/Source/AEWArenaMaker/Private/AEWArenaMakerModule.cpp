@@ -10,6 +10,7 @@
 #include "Editor.h"
 #include "Engine/World.h"
 #include "AEWTableUtils.h"
+#include "AEWToolUI.h"
 #include "SArenaMakerPanel.h"
 #include "SRingLookPanel.h"
 
@@ -176,7 +177,9 @@ private:
 
 	TSharedRef<SDockTab> SpawnTab(const FSpawnTabArgs&)
 	{
-		return SNew(SDockTab).TabRole(ETabRole::NomadTab)[ SNew(SArenaMakerPanel) ];
+		TSharedRef<SArenaMakerPanel> Made = SNew(SArenaMakerPanel);
+		Panel = Made;
+		return SNew(SDockTab).TabRole(ETabRole::NomadTab)[ Made ];
 	}
 
 	TSharedRef<SDockTab> SpawnRingLookTab(const FSpawnTabArgs&)
@@ -193,66 +196,78 @@ private:
 			FUIAction(FExecuteAction::CreateStatic(&UAEWArenaTools::OpenDialog)));
 		const FText ArenaLabel = LOCTEXT("ArenaGroup", "Arena");
 		AEWMenus::AddSubMenu(FString(), AEWMenus::ArenaSection(), 0, "Arena", ArenaLabel, LOCTEXT("ArenaMenuTip", "Tools for the open arena"));
+		AEWToolUI::AddAssetEntry({ TEXT("World") }, "AEWEditArena", LOCTEXT("EditLabel", "Edit in Arena Maker"), LOCTEXT("EditTip", "Change this arena."),
+			[](const FAssetData& Asset)
+			{
+				int32 Id = 0;
+				FString Shown;
+				return UAEWArenaTools::ReadArena(Asset.PackageName.ToString(), Id, Shown);
+			},
+			[this](const FAssetData& Asset) { AEWToolUI::EditIn(ArenaTemplateTabName, Panel, Asset); });
 		const FString Arena(TEXT("Arena"));
-		const AEWMenus::FSection Overrides{ TEXT("Overrides"), LOCTEXT("OverridesGroup", "Overrides"), 0 };
-		const AEWMenus::FSection Camera{ TEXT("Camera"), LOCTEXT("CameraGroup", "Camera"), 1 };
-		const AEWMenus::FSection Barricades{ TEXT("Barricades"), LOCTEXT("BarricadesGroup", "Barricades"), 2 };
-		const AEWMenus::FSection Crowd{ TEXT("Crowd"), LOCTEXT("CrowdGroup", "Crowd"), 3 };
-		const AEWMenus::FSection RingGroup{ TEXT("Ring"), LOCTEXT("RingGroup", "Ring"), 4 };
-		AEWMenus::AddEntry(Arena, RingGroup, 0, "AEWArenaRingLook",
+		const AEWMenus::FSection Tools{ TEXT("Tools"), FText::GetEmpty(), 0 };
+		const FString Overrides(TEXT("Arena.Overrides"));
+		const FString Barricades(TEXT("Arena.Barricades"));
+		const FString Crowd(TEXT("Arena.Crowd"));
+		const FString Camera(TEXT("Arena.Camera"));
+		AEWMenus::AddSubMenu(Arena, Tools, 1, "Overrides", LOCTEXT("OverridesGroup", "Overrides"), FText::GetEmpty());
+		AEWMenus::AddSubMenu(Arena, Tools, 2, "Barricades", LOCTEXT("BarricadesGroup", "Barricades"), FText::GetEmpty());
+		AEWMenus::AddSubMenu(Arena, Tools, 3, "Crowd", LOCTEXT("CrowdGroup", "Crowd"), FText::GetEmpty());
+		AEWMenus::AddSubMenu(Arena, Tools, 4, "Camera", LOCTEXT("CameraGroup", "Camera"), FText::GetEmpty());
+		AEWMenus::AddEntry(Arena, Tools, 0, "AEWArenaRingLook",
 			LOCTEXT("RingLook", "Ring Editor"),
 			LOCTEXT("RingLookTip", "Edit the open arena's ring: shape, textures, models and colours."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::OpenRingLook(); })));
-		AEWMenus::AddEntry(Arena, Overrides, 0, "AEWArenaStartMarkers",
-			LOCTEXT("StartMarkers", "Add Start Markers"),
+		AEWMenus::AddEntry(Overrides, Tools, 0, "AEWArenaStartMarkers",
+			LOCTEXT("StartMarkers", "Start Markers"),
 			LOCTEXT("StartMarkersTip", "Place markers to move the player and referee starts in this arena."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::AddStartMarkers(); })));
-		AEWMenus::AddEntry(Arena, Overrides, 4, "AEWArenaCameraOverride",
-			LOCTEXT("CameraOverride", "Add Camera Override"),
+		AEWMenus::AddEntry(Overrides, Tools, 4, "AEWArenaCameraOverride",
+			LOCTEXT("CameraOverride", "Camera"),
 			LOCTEXT("CameraOverrideTip", "Add a camera table override for this arena."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::AddCameraOverride(); })));
-		AEWMenus::AddEntry(Arena, Overrides, 1, "AEWArenaEntranceOverride",
-			LOCTEXT("EntranceOverride", "Add Entrance Override"),
+		AEWMenus::AddEntry(Overrides, Tools, 1, "AEWArenaEntranceOverride",
+			LOCTEXT("EntranceOverride", "Entrance"),
 			LOCTEXT("EntranceOverrideTip", "Place markers to move the stage, crowd and ring entrances in this arena."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::AddEntranceOverride(); })));
-		AEWMenus::AddEntry(Arena, Overrides, 2, "AEWArenaWeaponPoints",
-			LOCTEXT("WeaponPoints", "Add Weapon Point Markers"),
+		AEWMenus::AddEntry(Overrides, Tools, 2, "AEWArenaWeaponPoints",
+			LOCTEXT("WeaponPoints", "Weapon Points"),
 			LOCTEXT("WeaponPointsTip", "Place markers to move weapon and ladder/thumbtack points in this arena."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::AddWeaponPointMarkers(); })));
-		AEWMenus::AddEntry(Arena, Overrides, 3, "AEWArenaRuleOverride",
-			LOCTEXT("RuleNodes", "Add Rule Override"),
+		AEWMenus::AddEntry(Overrides, Tools, 3, "AEWArenaRuleOverride",
+			LOCTEXT("RuleNodes", "Match Rule"),
 			LOCTEXT("RuleNodesTip", "Add Level Blueprint nodes that change the match rule in this arena."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::AddMatchRuleOverrideNodes(); })));
-		AEWMenus::AddEntry(Arena, Overrides, 5, "AEWArenaRemoveOverrides",
-			LOCTEXT("RemoveOverrides", "Remove Overrides..."),
+		AEWMenus::AddEntry(Overrides, Tools, 5, "AEWArenaRemoveOverrides",
+			LOCTEXT("RemoveOverrides", "Remove..."),
 			LOCTEXT("RemoveOverridesTip", "Choose overrides to remove from the open arena."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::RemoveOverrides(); })));
-		AEWMenus::AddEntry(Arena, Barricades, 0, "AEWArenaMakeBarricade",
-			LOCTEXT("MakeBarricade", "Make Barricade From Selected"),
+		AEWMenus::AddEntry(Barricades, Tools, 0, "AEWArenaMakeBarricade",
+			LOCTEXT("MakeBarricade", "Make From Selected"),
 			LOCTEXT("MakeBarricadeTip", "Turn the selected meshes into barricades."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::MakeBarricadeFromSelected(); })));
-		AEWMenus::AddEntry(Arena, Barricades, 1, "AEWArenaBarricadeSettings",
-			LOCTEXT("BarricadeSettings", "Add Barricade Settings To Selected"),
+		AEWMenus::AddEntry(Barricades, Tools, 1, "AEWArenaBarricadeSettings",
+			LOCTEXT("BarricadeSettings", "Add Settings To Selected"),
 			LOCTEXT("BarricadeSettingsTip", "Add a Settings actor to the selected barricade pieces."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::AddBarricadeSettingsToSelected(); })));
-		AEWMenus::AddEntry(Arena, Barricades, 2, "AEWArenaRestoreMeshes",
-			LOCTEXT("RestoreMeshes", "Restore Meshes From Barricades"),
+		AEWMenus::AddEntry(Barricades, Tools, 2, "AEWArenaRestoreMeshes",
+			LOCTEXT("RestoreMeshes", "Restore Meshes"),
 			LOCTEXT("RestoreMeshesTip", "Remove barricade pieces from the selected meshes (all if none selected)."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::RestoreMeshesFromBarricades(); })));
-		AEWMenus::AddEntry(Arena, Crowd, 0, "AEWArenaFillAudience",
-			LOCTEXT("FillAudience", "Fill Audience From Selected"),
+		AEWMenus::AddEntry(Crowd, Tools, 0, "AEWArenaFillAudience",
+			LOCTEXT("FillAudience", "Fill From Selected"),
 			LOCTEXT("FillAudienceTip", "Fill around the selected Empty Actor with crowd, facing its X arrow."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::FillAudienceFromSelected(); })));
-		AEWMenus::AddEntry(Arena, Crowd, 1, "AEWArenaClearAudience",
-			LOCTEXT("ClearAudience", "Clear Generated Audience"),
+		AEWMenus::AddEntry(Crowd, Tools, 1, "AEWArenaClearAudience",
+			LOCTEXT("ClearAudience", "Clear Generated"),
 			LOCTEXT("ClearAudienceTip", "Remove generated crowd from the selection (all if none selected)."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::ClearGeneratedAudience(); })));
-		AEWMenus::AddEntry(Arena, Camera, 0, "AEWArenaCameraPreview",
-			LOCTEXT("CameraPreview", "Toggle Camera Preview"),
+		AEWMenus::AddEntry(Camera, Tools, 0, "AEWArenaCameraPreview",
+			LOCTEXT("CameraPreview", "Toggle Preview"),
 			LOCTEXT("CameraPreviewTip", "Show where the gameplay camera settles. Run again to remove."),
 			FUIAction(FExecuteAction::CreateLambda([]() { UAEWArenaTools::ToggleCameraPreview(); })));
-		AEWMenus::AddDynamicSubMenu(Arena, Camera, 1, "AEWArenaCameraPreviewRow",
-			LOCTEXT("CameraRow", "Camera Preview Row"),
+		AEWMenus::AddDynamicSubMenu(Camera, Tools, 1, "AEWArenaCameraPreviewRow",
+			LOCTEXT("CameraRow", "Preview Row"),
 			LOCTEXT("CameraRowTip", "Preview another camera table row."),
 			FNewToolMenuDelegate::CreateLambda([](UToolMenu* Menu)
 			{
@@ -295,6 +310,7 @@ private:
 		}
 	}
 
+	TWeakPtr<SArenaMakerPanel> Panel;
 	FDelegateHandle RemovedHandle;
 	FDelegateHandle TickHandle;
 	FDelegateHandle SaveHandle;

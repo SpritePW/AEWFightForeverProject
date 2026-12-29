@@ -17,7 +17,8 @@
 		{ "Name": "AEWAcbEditor", "Type": "Editor", "LoadingPhase": "PostEngineInit" },
 		{ "Name": "AEWEditPartMaker", "Type": "Editor", "LoadingPhase": "PostEngineInit" },
 		{ "Name": "AEWArenaMaker", "Type": "Editor", "LoadingPhase": "PostEngineInit" },
-		{ "Name": "AEWEntranceMaker", "Type": "Editor", "LoadingPhase": "PostEngineInit" }
+		{ "Name": "AEWEntranceMaker", "Type": "Editor", "LoadingPhase": "PostEngineInit" },
+		{ "Name": "AEWAnimImporter", "Type": "Editor", "LoadingPhase": "PostEngineInit" }
 	],
 	"Plugins": [
 		{ "Name": "CriWare", "Enabled": true }

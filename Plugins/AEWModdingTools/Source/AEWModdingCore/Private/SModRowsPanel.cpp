@@ -121,6 +121,7 @@ void SModRowsPanel::Construct(const FArguments&)
 			+ SHeaderRow::Column(ModRowColumns::Row).DefaultLabel(LOCTEXT("ColRow", "Row")).FillWidth(0.18f)
 			+ SHeaderRow::Column(ModRowColumns::Mod).DefaultLabel(LOCTEXT("ColMod", "Mod")).FillWidth(0.2f)
 			+ SHeaderRow::Column(ModRowColumns::How).DefaultLabel(LOCTEXT("ColHow", "How")).FixedWidth(60.f)
+				.DefaultTooltip(LOCTEXT("HowHelp", "set: assigned here or by a tool\nshared: packed with every mod\nassets: the row points at assets inside the mod's label\nlinked: unlock row of a row the mod owns\n-: nobody yet"))
 			+ SHeaderRow::Column(ModRowColumns::Detail).DefaultLabel(LOCTEXT("ColDetail", "Why")).FillWidth(0.32f)
 		);
 
@@ -131,7 +132,6 @@ void SModRowsPanel::Construct(const FArguments&)
 			+ SHorizontalBox::Slot().FillWidth(1.f)
 			[
 				SNew(SSearchBox)
-				.HintText(LOCTEXT("SearchHint", "Search table, row or mod"))
 				.OnTextChanged_Lambda([this](const FText& T) { Search = T.ToString(); ApplyFilter(); })
 			]
 			+ SHorizontalBox::Slot().AutoWidth().Padding(6.f, 0.f, 0.f, 0.f)
@@ -189,45 +189,18 @@ void SModRowsPanel::Construct(const FArguments&)
 			]
 		];
 
-	TSharedRef<SWidget> Right = AEWToolUI::MakeSidePanel(SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			AEWToolUI::MakeSection(LOCTEXT("AssignSection", "Assign selected rows"), Assign)
-		]
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			AEWToolUI::MakeSection(LOCTEXT("ModsSection", "Rows per mod"),
-				SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]() { return SummaryText(); }))
-		]
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			AEWToolUI::MakeSection(LOCTEXT("HowSection", "How"),
-				SNew(STextBlock).AutoWrapText(true).Text(LOCTEXT("HowHelp",
-					"set: assigned here or by a tool\nshared: packed with every mod\nassets: the row points at assets inside the mod's label\nlinked: unlock row of a row the mod owns\n-: nobody yet")))
-		]);
-
-	ChildSlot
-	[
-		SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			AEWToolUI::MakeToolbar(
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 4.f, 0.f)
-				[
-					AEWToolUI::MakeButton(LOCTEXT("Refresh", "Refresh"), LOCTEXT("RefreshTip", "Read the tables and labels again."), [this]() { Refresh(); })
-				]
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					AEWToolUI::MakeButton(LOCTEXT("Prune", "Remove Stale"), LOCTEXT("PruneTip", "Drop set owners whose row, table or label is gone."), [this]() { RemoveStale(); })
-				],
-				TAttribute<FText>::Create([this]() { return StatusText(); }))
-		]
-		+ SVerticalBox::Slot().FillHeight(1.f)
-		[
-			AEWToolUI::MakeBody(Left, Right, &LogText, 0.68f)
-		]
-	];
+	FToolWindow Window;
+	Window.Maintenance = {
+		AEWToolUI::MakeButton(LOCTEXT("Prune", "Clean up list"), LOCTEXT("PruneTip", "Drop set owners whose row, table or label is gone."), [this]() { RemoveStale(); }),
+		AEWToolUI::MakeButton(LOCTEXT("Refresh", "Reload tables"), LOCTEXT("RefreshTip", "Read the tables and labels again."), [this]() { Refresh(); }) };
+	Window.Status = TAttribute<FText>::Create([this]() { return StatusText(); });
+	Window.List = Left;
+	Window.Main = {
+		AEWToolUI::MakeSection(LOCTEXT("AssignSection", "Assign selected rows"), Assign),
+		AEWToolUI::MakeSection(LOCTEXT("ModsSection", "Rows per mod"),
+			SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]() { return SummaryText(); }), true) };
+	Window.Log = &LogText;
+	ChildSlot[ AEWToolUI::MakeToolWindow(Window) ];
 
 	Refresh();
 }

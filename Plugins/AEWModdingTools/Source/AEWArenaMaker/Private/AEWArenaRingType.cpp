@@ -1847,7 +1847,7 @@ namespace
 			RsAddLookVariable(Blueprint, TEXT("RingSides"), UEdGraphSchema_K2::PC_Int, nullptr, TEXT("Preset"),
 				TEXT("Ring this look belongs to. Set by the Ring Editor."), TEXT("0"));
 			RsAddLookVariable(Blueprint, TEXT("ArenaLevelName"), UEdGraphSchema_K2::PC_String, nullptr, TEXT("Preset"),
-				TEXT("Level this preset is for, e.g. 01_AEW_Dynamite. Empty = this map."));
+				TEXT("Level this preset is for. Empty = this map."));
 		}
 		struct FRsPartClassVariable
 		{
