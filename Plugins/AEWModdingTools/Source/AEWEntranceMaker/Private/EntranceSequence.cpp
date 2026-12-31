@@ -109,6 +109,46 @@ namespace
 		return true;
 	}
 
+	struct FViewValues
+	{
+		float Values[7];
+	};
+
+	float Glide(const TArray<float>& Times, const TArray<FViewValues>& Points, int32 Value, float Time, bool bSoft, bool bHeld)
+	{
+		const int32 Num = Points.Num();
+		if (Num == 1 || Time <= Times[0])
+		{
+			return Points[0].Values[Value];
+		}
+		if (Time >= Times.Last())
+		{
+			return Points.Last().Values[Value];
+		}
+		int32 Part = 0;
+		while (Part + 2 < Num && Time >= Times[Part + 1])
+		{
+			++Part;
+		}
+		const auto Slope = [&](int32 i) { return (Points[i + 1].Values[Value] - Points[i].Values[Value]) / (Times[i + 1] - Times[i]); };
+		const auto Speed = [&](int32 i)
+		{
+			if (i == 0)
+			{
+				return bSoft ? 0.f : Slope(0);
+			}
+			if (i == Num - 1)
+			{
+				return bSoft || bHeld ? 0.f : Slope(Num - 2);
+			}
+			const float Before = Slope(i - 1);
+			const float After = Slope(i);
+			return Before * After <= 0.f ? 0.f : 2.f * Before * After / (Before + After);
+		};
+		const float Length = Times[Part + 1] - Times[Part];
+		return FMath::CubicInterp(Points[Part].Values[Value], Speed(Part) * Length, Points[Part + 1].Values[Value], Speed(Part + 1) * Length, (Time - Times[Part]) / Length);
+	}
+
 	float LowestCamera(const FVector& At)
 	{
 		const float FromRing = FMath::Max(FMath::Abs(At.X), FMath::Abs(At.Y));
@@ -132,7 +172,7 @@ namespace
 		return Guid;
 	}
 
-	void AddZoom(ULevelSequence* Sequence, const FGuid& CameraGuid, AActor& Camera, UCineCameraComponent& Lens, const FEntranceShot& Shot, float Start, float End)
+	void AddZoom(ULevelSequence* Sequence, const FGuid& CameraGuid, AActor& Camera, UCineCameraComponent& Lens, const TArray<FFrameNumber>& Times, const TArray<float>& Values)
 	{
 		UMovieScene* MovieScene = Sequence->GetMovieScene();
 		UMovieSceneSequence* Base = Sequence;
@@ -153,18 +193,15 @@ namespace
 		Section->SetRange(TRange<FFrameNumber>::All());
 		Track->AddSection(*Section);
 		FMovieSceneFloatChannel* Channel = Section->GetChannelProxy().GetChannel<FMovieSceneFloatChannel>(0);
-		Channel->SetDefault(Shot.From.Lens);
-		const FFrameRate Tick = MovieScene->GetTickResolution();
-		const int32 Steps = FMath::Max(1, FMath::CeilToInt((End - Start) / (KeyStep * 0.5f)));
-		for (int32 i = 0; i <= Steps; ++i)
+		Channel->SetDefault(Values[0]);
+		for (int32 i = 0; i < Times.Num(); ++i)
 		{
-			const float Time = FMath::Lerp(Start, End, float(i) / Steps);
-			Channel->AddCubicKey(Tick.AsFrameNumber(Time), EntranceCameras::ViewAt(Shot, Start, End, Time).Lens);
+			Channel->AddCubicKey(Times[i], Values[i]);
 		}
 		Channel->AutoSetTangents();
 	}
 
-	FGuid AddCamera(ULevelSequence* Sequence, UObject* Source, const FString& Name, const FEntranceShot& Shot, float Start, float End, const FEntrancePath& Path, const FVector& Location, float Yaw)
+	FGuid AddCamera(ULevelSequence* Sequence, UObject* Source, const FString& Name, const TArray<FEntranceShot>& Shots, int32 Index, float Start, float End, float Seconds, const FEntrancePath& Path, const FVector& Location, float Yaw)
 	{
 		UMovieScene* MovieScene = Sequence->GetMovieScene();
 		const FGuid Guid = AddSpawnable(Sequence, Source, *Name);
@@ -173,16 +210,7 @@ namespace
 		{
 			return FGuid();
 		}
-		if (ACineCameraActor* Camera = Cast<ACineCameraActor>(Spawnable->GetObjectTemplate()))
-		{
-			UCineCameraComponent* Lens = Camera->GetCineCameraComponent();
-			Lens->CurrentFocalLength = Shot.From.Lens;
-			Lens->FocusSettings.FocusMethod = ECameraFocusMethod::Disable;
-			if (Shot.bMoves && !FMath::IsNearlyEqual(Shot.From.Lens, Shot.To.Lens, 0.01f))
-			{
-				AddZoom(Sequence, Guid, *Camera, *Lens, Shot, Start, End);
-			}
-		}
+		UObject* Template = Spawnable->GetObjectTemplate();
 
 		UMovieScene3DTransformTrack* Track = MovieScene->AddTrack<UMovieScene3DTransformTrack>(Guid);
 		Track->SetPropertyNameAndPath(TEXT("Transform"), TEXT("Transform"));
@@ -196,25 +224,39 @@ namespace
 		}
 
 		const FFrameRate Tick = MovieScene->GetTickResolution();
-		const int32 Steps = FMath::Max(1, FMath::CeilToInt((End - Start) / (Shot.bMoves ? KeyStep * 0.5f : KeyStep)));
+		const int32 Steps = FMath::Max(1, FMath::CeilToInt((End - Start) / (EntranceCameras::IsMoving(Shots, Index) ? KeyStep * 0.5f : KeyStep)));
+		TArray<FFrameNumber> Times;
+		TArray<float> Lenses;
+		bool bZoom = false;
 		float LastYaw = 0.f;
 		for (int32 i = 0; i <= Steps; ++i)
 		{
 			const float Time = FMath::Lerp(Start, End, float(i) / Steps);
-			FVector At;
-			FRotator Look;
-			EntranceCameras::Place(Shot, Start, End, Time, Path, Location, Yaw, At, Look);
-			Look.Yaw = i == 0 ? Look.Yaw : LastYaw + FMath::FindDeltaAngleDegrees(LastYaw, Look.Yaw);
-			LastYaw = Look.Yaw;
-			const float Values[] = { At.X, At.Y, At.Z, 0.f, Look.Pitch, Look.Yaw };
+			const FEntranceCamera View = EntranceCameras::Place(Shots, Index, Time, Seconds, Path, Location, Yaw);
+			const float Turn = i == 0 ? View.Look.Yaw : LastYaw + FMath::FindDeltaAngleDegrees(LastYaw, View.Look.Yaw);
+			LastYaw = Turn;
+			Times.Add(Tick.AsFrameNumber(Time));
+			Lenses.Add(View.Lens);
+			bZoom |= !FMath::IsNearlyEqual(View.Lens, Lenses[0], 0.01f);
+			const float Values[] = { View.At.X, View.At.Y, View.At.Z, 0.f, View.Look.Pitch, Turn };
 			for (int32 c = 0; c < 6; ++c)
 			{
-				Channels[c]->AddCubicKey(Tick.AsFrameNumber(Time), Values[c]);
+				Channels[c]->AddCubicKey(Times.Last(), Values[c]);
 			}
 		}
 		for (int32 c = 0; c < 6; ++c)
 		{
 			Channels[c]->AutoSetTangents();
+		}
+		if (ACineCameraActor* Camera = Cast<ACineCameraActor>(Template))
+		{
+			UCineCameraComponent* Lens = Camera->GetCineCameraComponent();
+			Lens->CurrentFocalLength = Lenses[0];
+			Lens->FocusSettings.FocusMethod = ECameraFocusMethod::Disable;
+			if (bZoom)
+			{
+				AddZoom(Sequence, Guid, *Camera, *Lens, Times, Lenses);
+			}
 		}
 		return Guid;
 	}
@@ -224,34 +266,37 @@ namespace
 		return Spawnable.GetObjectTemplate() && Spawnable.GetObjectTemplate()->IsA<ACameraActor>();
 	}
 
-	bool AddCameras(ULevelSequence* Sequence, const UAnimSequence* Anim, const FVector& Location, float Yaw, const TArray<FEntranceShot>& Shots, TArray<FString>& Log)
+	bool AddCameras(ULevelSequence* Sequence, const TArray<UAnimSequence*>& Anims, const FVector& Location, float Yaw, const TArray<FEntranceShot>& Shots, bool bPlain, TArray<FString>& Log)
 	{
 		UMovieScene* MovieScene = Sequence->GetMovieScene();
-		const float Seconds = Anim->SequenceLength;
+		const float Seconds = EntranceCameras::Length(Anims);
 		FEntrancePath Path;
-		if (!Path.Load(Anim))
+		if (!Path.Load(Anims))
 		{
 			Log.Add(TEXT("warning: could not follow the wrestler in the animation, so the cameras stay at the start."));
 		}
-		UObject* Source = LoadObject<UBlueprint>(nullptr, CameraPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		UObject* Source = bPlain ? nullptr : LoadObject<UBlueprint>(nullptr, CameraPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
 		if (!Source)
 		{
-			Log.Add(TEXT("warning: BP_CutsceneCamera isn't in the project; plain cameras are used."));
+			if (!bPlain)
+			{
+				Log.Add(TEXT("warning: BP_CutsceneCamera isn't in the project; plain cameras are used."));
+			}
 			Source = ACineCameraActor::StaticClass();
 		}
 		UMovieSceneCameraCutTrack* Cuts = CastChecked<UMovieSceneCameraCutTrack>(MovieScene->AddCameraCutTrack(UMovieSceneCameraCutTrack::StaticClass()));
 		const FFrameRate Tick = MovieScene->GetTickResolution();
-		for (int32 i = 0; i < Shots.Num(); ++i)
+		for (int32 i = 0; i < Shots.Num(); i = EntranceCameras::LastOf(Shots, i) + 1)
 		{
 			const float Start = EntranceCameras::StartOf(Shots, i);
-			const float End = EntranceCameras::EndOf(Shots, i, Seconds);
+			const float End = EntranceCameras::EndOf(Shots, EntranceCameras::LastOf(Shots, i), Seconds);
 			if (End - Start < 0.05f)
 			{
 				Log.Add(FString::Printf(TEXT("warning: shot %d starts after the end of the animation, so it is left out."), i + 1));
 				continue;
 			}
 			const bool bLast = End >= Seconds - 0.05f;
-			const FGuid Guid = AddCamera(Sequence, Source, FString::Printf(TEXT("Shot %d"), i + 1), Shots[i], Start, End, Path, Location, Yaw);
+			const FGuid Guid = AddCamera(Sequence, Source, FString::Printf(TEXT("Shot %d"), i + 1), Shots, i, Start, End, Seconds, Path, Location, Yaw);
 			if (!Guid.IsValid())
 			{
 				Log.Add(TEXT("ERROR: could not add a camera to the sequence."));
@@ -279,8 +324,9 @@ namespace
 
 	FString StateText(const FEntranceCameras& Cameras, const FVector& Location, float Yaw, float Seconds)
 	{
-		const bool bMoves = Cameras.Shots.ContainsByPredicate([](const FEntranceShot& Shot) { return Shot.bMoves; });
-		FString Out = FString::Printf(TEXT("%d %.3f %.3f %.3f %.3f %.3f %.3f %.3f"), bMoves ? 2 : 1, Cameras.FadeIn, Cameras.FadeOut, Location.X, Location.Y, Location.Z, Yaw, Seconds);
+		const bool bJoined = Cameras.Shots.ContainsByPredicate([](const FEntranceShot& Shot) { return Shot.bJoined; });
+		const bool bMoves = bJoined || Cameras.Shots.ContainsByPredicate([](const FEntranceShot& Shot) { return Shot.bMoves; });
+		FString Out = FString::Printf(TEXT("%d %.3f %.3f %.3f %.3f %.3f %.3f %.3f"), bJoined ? 3 : bMoves ? 2 : 1, Cameras.FadeIn, Cameras.FadeOut, Location.X, Location.Y, Location.Z, Yaw, Seconds);
 		for (const FEntranceShot& Shot : Cameras.Shots)
 		{
 			Out += FString::Printf(TEXT(" %.3f"), Shot.Seconds);
@@ -290,6 +336,10 @@ namespace
 			{
 				AddView(Out, Shot.bMoves ? Shot.To : Shot.From);
 				Out += FString::Printf(TEXT(" %d %d"), Shot.bMoves ? 1 : 0, Shot.bSoft ? 1 : 0);
+			}
+			if (bJoined)
+			{
+				Out += Shot.bJoined ? TEXT(" 1") : TEXT(" 0");
 			}
 		}
 		return Out;
@@ -523,15 +573,32 @@ namespace
 	}
 }
 
-bool FEntrancePath::Load(const UAnimSequence* Anim)
+bool FEntrancePath::Load(const TArray<UAnimSequence*>& Anims)
 {
 	Points.Reset();
-	if (!Anim || !HipsPath(Anim, Points))
+	Shift = FVector::ZeroVector;
+	TArray<TArray<FVector>> Paths;
+	int32 Count = 0;
+	for (const UAnimSequence* Anim : Anims)
 	{
-		Points.Reset();
-		return false;
+		TArray<FVector> Path;
+		if (!Anim || !HipsPath(Anim, Path))
+		{
+			return false;
+		}
+		Count = FMath::Max(Count, Path.Num());
+		Paths.Add(MoveTemp(Path));
 	}
-	return true;
+	for (int32 i = 0; i < Count; ++i)
+	{
+		FVector Sum = FVector::ZeroVector;
+		for (const TArray<FVector>& Path : Paths)
+		{
+			Sum += Path[FMath::Min(i, Path.Num() - 1)];
+		}
+		Points.Add(Sum / Paths.Num());
+	}
+	return Points.Num() > 0;
 }
 
 FVector FEntrancePath::At(float Time, const FVector& Location, float Yaw) const
@@ -543,11 +610,22 @@ FVector FEntrancePath::At(float Time, const FVector& Location, float Yaw) const
 		const int32 Index = FMath::FloorToInt(Place);
 		Point = FMath::Lerp(Points[Index], Points[FMath::Min(Index + 1, Points.Num() - 1)], Place - Index);
 	}
-	return Location + FRotator(0.f, Yaw, 0.f).RotateVector(Point);
+	return Location + FRotator(0.f, Yaw, 0.f).RotateVector(Point + Shift);
 }
 
-TArray<FEntranceShot> EntranceCameras::DefaultShots(float Seconds)
+float EntranceCameras::Length(const TArray<UAnimSequence*>& Anims)
 {
+	float Seconds = 0.f;
+	for (const UAnimSequence* Anim : Anims)
+	{
+		Seconds = FMath::Max(Seconds, Anim ? Anim->SequenceLength : 0.f);
+	}
+	return Seconds;
+}
+
+TArray<FEntranceShot> EntranceCameras::DefaultShots(float Seconds, int32 Wrestlers)
+{
+	const float Room = 1.f + 0.35f * FMath::Clamp(Wrestlers - 1, 0, 2);
 	FEntranceShot Wide;
 	Wide.Seconds = 6.f;
 	Wide.From.Position = FVector(700.f, 300.f, 170.f);
@@ -571,6 +649,8 @@ TArray<FEntranceShot> EntranceCameras::DefaultShots(float Seconds)
 		{
 			Shot.Seconds = FMath::Max(0.1f, Seconds - Start);
 		}
+		Shot.From.Position.X *= Room;
+		Shot.From.Position.Y *= Room;
 		Start += Shot.Seconds;
 		Out.Add(Shot);
 	}
@@ -607,50 +687,107 @@ float EntranceCameras::EndOf(const TArray<FEntranceShot>& Shots, int32 Index, fl
 	return Index >= Shots.Num() - 1 ? Seconds : FMath::Min(Seconds, StartOf(Shots, Index + 1));
 }
 
-FEntranceView EntranceCameras::ViewAt(const FEntranceShot& Shot, float Start, float End, float Time)
+int32 EntranceCameras::FirstOf(const TArray<FEntranceShot>& Shots, int32 Index)
 {
-	if (!Shot.bMoves)
+	while (Index > 0 && Shots[Index].bJoined)
 	{
-		return Shot.From;
+		--Index;
 	}
-	float Alpha = FMath::Clamp((Time - Start) / FMath::Max(0.01f, End - Start), 0.f, 1.f);
-	Alpha = Shot.bSoft ? FMath::SmoothStep(0.f, 1.f, Alpha) : Alpha;
+	return Index;
+}
+
+int32 EntranceCameras::LastOf(const TArray<FEntranceShot>& Shots, int32 Index)
+{
+	while (Index + 1 < Shots.Num() && Shots[Index + 1].bJoined)
+	{
+		++Index;
+	}
+	return Index;
+}
+
+bool EntranceCameras::IsMoving(const TArray<FEntranceShot>& Shots, int32 Index)
+{
+	const int32 Last = LastOf(Shots, Index);
+	return FirstOf(Shots, Index) != Last || Shots[Last].bMoves;
+}
+
+FEntranceCamera EntranceCameras::Place(const TArray<FEntranceShot>& Shots, int32 Index, float Time, float Seconds, const FEntrancePath& Path, const FVector& Location, float Yaw)
+{
+	const FRotator Facing(0.f, Yaw, 0.f);
+	const FVector Hips = Path.At(Time, Location, Yaw);
+	const int32 First = FirstOf(Shots, Index);
+	const int32 Last = LastOf(Shots, Index);
+
+	TArray<float> Times;
+	TArray<FViewValues> Points;
+	bool bAround = true;
+	const auto AddPoint = [&](const FEntranceShot& Shot, const FEntranceView& View, float Anchor, float At)
+	{
+		if (Times.Num() > 0 && At - Times.Last() < 0.01f)
+		{
+			return;
+		}
+		const FVector Position = View.Position + (Shot.bFollow ? FVector::ZeroVector : Facing.UnrotateVector(Path.At(Anchor, Location, Yaw) - Hips));
+		bAround &= Shot.bFollow && Position.Size2D() > 20.f;
+		Times.Add(At);
+		Points.Add({ { Position.X, Position.Y, Position.Z, View.LookAt.X, View.LookAt.Y, View.LookAt.Z, View.Lens } });
+	};
+	for (int32 i = First; i <= Last; ++i)
+	{
+		const float Start = StartOf(Shots, i);
+		if (i == First || Start < Seconds)
+		{
+			AddPoint(Shots[i], Shots[i].From, Start, Start);
+		}
+	}
+	const bool bHeld = !Shots[Last].bMoves;
+	if (!bHeld)
+	{
+		AddPoint(Shots[Last], Shots[Last].To, StartOf(Shots, Last), EndOf(Shots, Last, Seconds));
+	}
+	if (bAround)
+	{
+		for (int32 i = 0; i < Points.Num(); ++i)
+		{
+			float* Values = Points[i].Values;
+			const float Radius = FMath::Sqrt(Values[0] * Values[0] + Values[1] * Values[1]);
+			const float Angle = FMath::RadiansToDegrees(FMath::Atan2(Values[1], Values[0]));
+			Values[0] = Radius;
+			Values[1] = i == 0 ? Angle : Points[i - 1].Values[1] + FMath::FindDeltaAngleDegrees(Points[i - 1].Values[1], Angle);
+		}
+	}
+
+	FViewValues Now;
+	for (int32 i = 0; i < 7; ++i)
+	{
+		Now.Values[i] = Glide(Times, Points, i, Time, Shots[First].bSoft, bHeld);
+	}
+	FVector Position(Now.Values[0], Now.Values[1], Now.Values[2]);
+	if (bAround)
+	{
+		const float Angle = FMath::DegreesToRadians(Now.Values[1]);
+		Position.X = FMath::Cos(Angle) * Now.Values[0];
+		Position.Y = FMath::Sin(Angle) * Now.Values[0];
+	}
+	FEntranceCamera Out;
+	Out.At = Hips + Facing.RotateVector(Position);
+	Out.At.Z = FMath::Max(Out.At.Z, LowestCamera(Out.At));
+	Out.Look = (Hips + Facing.RotateVector(FVector(Now.Values[3], Now.Values[4], Now.Values[5])) - Out.At).Rotation();
+	Out.Lens = Now.Values[6];
+	return Out;
+}
+
+FEntranceView EntranceCameras::MakeView(const FEntranceCamera& Camera, bool bFollow, float Start, float Time, const FEntrancePath& Path, const FVector& Location, float Yaw)
+{
+	const FRotator Facing(0.f, Yaw, 0.f);
+	const FVector Hips = Path.At(Time, Location, Yaw);
+	const FVector Direction = Camera.Look.Vector();
+	const float Distance = FMath::Max(50.f, FVector::DotProduct(Hips - Camera.At, Direction));
 	FEntranceView View;
-	View.Position = FMath::Lerp(Shot.From.Position, Shot.To.Position, Alpha);
-	View.LookAt = FMath::Lerp(Shot.From.LookAt, Shot.To.LookAt, Alpha);
-	View.Lens = FMath::Lerp(Shot.From.Lens, Shot.To.Lens, Alpha);
-	const float FromRadius = Shot.From.Position.Size2D();
-	const float ToRadius = Shot.To.Position.Size2D();
-	if (Shot.bFollow && FromRadius > 20.f && ToRadius > 20.f)
-	{
-		const float FromAngle = FMath::RadiansToDegrees(FMath::Atan2(Shot.From.Position.Y, Shot.From.Position.X));
-		const float ToAngle = FMath::RadiansToDegrees(FMath::Atan2(Shot.To.Position.Y, Shot.To.Position.X));
-		const float Angle = FMath::DegreesToRadians(FromAngle + FMath::FindDeltaAngleDegrees(FromAngle, ToAngle) * Alpha);
-		const float Radius = FMath::Lerp(FromRadius, ToRadius, Alpha);
-		View.Position.X = FMath::Cos(Angle) * Radius;
-		View.Position.Y = FMath::Sin(Angle) * Radius;
-	}
+	View.Position = Facing.UnrotateVector(Camera.At - (bFollow ? Hips : Path.At(Start, Location, Yaw)));
+	View.LookAt = Facing.UnrotateVector(Camera.At + Direction * Distance - Hips);
+	View.Lens = Camera.Lens;
 	return View;
-}
-
-void EntranceCameras::Place(const FEntranceShot& Shot, float Start, float End, float Time, const FEntrancePath& Path, const FVector& Location, float Yaw, FVector& OutAt, FRotator& OutLook)
-{
-	const FRotator Facing(0.f, Yaw, 0.f);
-	const FVector Hips = Path.At(Time, Location, Yaw);
-	const FEntranceView View = ViewAt(Shot, Start, End, Time);
-	OutAt = (Shot.bFollow ? Hips : Path.At(Start, Location, Yaw)) + Facing.RotateVector(View.Position);
-	OutAt.Z = FMath::Max(OutAt.Z, LowestCamera(OutAt));
-	OutLook = (Hips + Facing.RotateVector(View.LookAt) - OutAt).Rotation();
-}
-
-void EntranceCameras::SetFromView(FEntranceView& View, bool bFollow, float Start, float Time, const FEntrancePath& Path, const FVector& Location, float Yaw, const FVector& At, const FRotator& Look)
-{
-	const FRotator Facing(0.f, Yaw, 0.f);
-	const FVector Hips = Path.At(Time, Location, Yaw);
-	const FVector Direction = Look.Vector();
-	const float Distance = FMath::Max(50.f, FVector::DotProduct(Hips - At, Direction));
-	View.Position = Facing.UnrotateVector(At - (bFollow ? Hips : Path.At(Start, Location, Yaw)));
-	View.LookAt = Facing.UnrotateVector(At + Direction * Distance - Hips);
 }
 
 float EntranceCameras::FieldOfView(float Lens)
@@ -658,9 +795,9 @@ float EntranceCameras::FieldOfView(float Lens)
 	return FMath::RadiansToDegrees(2.f * FMath::Atan(23.76f / (2.f * FMath::Max(1.f, Lens))));
 }
 
-ULevelSequence* EntranceCameras::Build(const FString& Folder, const FString& Name, const UAnimSequence* Anim, const FVector& Location, float Yaw, const FEntranceCameras& Wanted, TArray<FString>& Log)
+ULevelSequence* EntranceCameras::Build(const FString& Folder, const FString& Name, const TArray<UAnimSequence*>& Anims, const FVector& Location, float Yaw, const FEntranceCameras& Wanted, TArray<FString>& Log)
 {
-	const float Seconds = Anim ? Anim->SequenceLength : 0.f;
+	const float Seconds = Length(Anims);
 	if (Seconds <= 0.f)
 	{
 		Log.Add(TEXT("ERROR: the animation is empty, so there is nothing to make a sequence for."));
@@ -669,7 +806,7 @@ ULevelSequence* EntranceCameras::Build(const FString& Folder, const FString& Nam
 	FEntranceCameras Cameras = Wanted;
 	if (Cameras.Shots.Num() == 0)
 	{
-		Cameras.Shots = DefaultShots(Seconds);
+		Cameras.Shots = DefaultShots(Seconds, Anims.Num());
 	}
 	UPackage* Package = CreatePackage(*(Folder / Name));
 	Package->FullyLoad();
@@ -677,13 +814,13 @@ ULevelSequence* EntranceCameras::Build(const FString& Folder, const FString& Nam
 	Sequence->Initialize();
 	Sequence->GetMovieScene()->SetDisplayRate(FFrameRate(60, 1));
 	SetLength(Sequence->GetMovieScene(), Seconds);
-	if (!AddCameras(Sequence, Anim, Location, Yaw, Cameras.Shots, Log))
+	if (!AddCameras(Sequence, Anims, Location, Yaw, Cameras.Shots, Cameras.bInRing, Log))
 	{
 		Sequence->ClearFlags(RF_Public | RF_Standalone);
 		Sequence->Rename(nullptr, GetTransientPackage(), REN_DontCreateRedirectors | REN_NonTransactional);
 		return nullptr;
 	}
-	const bool bFades = AddFades(Sequence, Seconds, Cameras, Log);
+	const bool bFades = !Cameras.bInRing && AddFades(Sequence, Seconds, Cameras, Log);
 	Remember(Sequence, StateText(Cameras, Location, Yaw, Seconds));
 
 	FAssetRegistryModule::AssetCreated(Sequence);
@@ -701,8 +838,8 @@ bool EntranceCameras::Read(const ULevelSequence* Sequence, FEntranceCameras& Out
 		return false;
 	}
 	const int32 Version = FCString::Atoi(*Parts[0]);
-	const int32 Size = Version == 2 ? 18 : 9;
-	if (Version < 1 || Version > 2 || (Parts.Num() - 8) % Size != 0)
+	const int32 Size = Version == 3 ? 19 : Version == 2 ? 18 : 9;
+	if (Version < 1 || Version > 3 || (Parts.Num() - 8) % Size != 0)
 	{
 		return false;
 	}
@@ -724,31 +861,32 @@ bool EntranceCameras::Read(const ULevelSequence* Sequence, FEntranceCameras& Out
 		Shot.From = ReadView(i + 1);
 		Shot.bFollow = Number(i + 8) > 0.5f;
 		Shot.To = Shot.From;
-		if (Version == 2)
+		if (Version >= 2)
 		{
 			Shot.To = ReadView(i + 9);
 			Shot.bMoves = Number(i + 16) > 0.5f;
 			Shot.bSoft = Number(i + 17) > 0.5f;
 		}
+		Shot.bJoined = Version == 3 && Out.Shots.Num() > 0 && Number(i + 18) > 0.5f;
 		Out.Shots.Add(Shot);
 	}
 	Out.bKnown = true;
 	return true;
 }
 
-bool EntranceCameras::Update(ULevelSequence* Sequence, const UAnimSequence* Anim, const FVector& Location, float Yaw, const FEntranceCameras& Cameras, TArray<FString>& Log)
+bool EntranceCameras::Update(ULevelSequence* Sequence, const TArray<UAnimSequence*>& Anims, const FVector& Location, float Yaw, const FEntranceCameras& Cameras, bool bNewPath, TArray<FString>& Log)
 {
-	if (!Sequence || !Anim || !Cameras.bKnown || Cameras.Shots.Num() == 0)
+	if (!Sequence || Length(Anims) <= 0.f || !Cameras.bKnown || Cameras.Shots.Num() == 0)
 	{
 		return false;
 	}
 	UMovieScene* MovieScene = Sequence->GetMovieScene();
-	const float Seconds = Anim->SequenceLength;
+	const float Seconds = Length(Anims);
 	const FString State = StateText(Cameras, Location, Yaw, Seconds);
 	UMetaData* Meta = Sequence->GetOutermost()->GetMetaData();
 	const FString* OldState = Meta->FindValue(Sequence, ShotsKey);
 	const FString* OldMark = Meta->FindValue(Sequence, MarkKey);
-	if (OldState && *OldState == State)
+	if (!bNewPath && OldState && *OldState == State)
 	{
 		return false;
 	}
@@ -792,11 +930,14 @@ bool EntranceCameras::Update(ULevelSequence* Sequence, const UAnimSequence* Anim
 		MovieScene->RemoveSpawnable(Guid);
 	}
 	SetLength(MovieScene, Seconds);
-	if (!AddCameras(Sequence, Anim, Location, Yaw, Cameras.Shots, Log))
+	if (!AddCameras(Sequence, Anims, Location, Yaw, Cameras.Shots, Cameras.bInRing, Log))
 	{
 		return false;
 	}
-	UpdateFades(Sequence, Seconds, Cameras, Log);
+	if (!Cameras.bInRing)
+	{
+		UpdateFades(Sequence, Seconds, Cameras, Log);
+	}
 	Remember(Sequence, State);
 	Log.Add(FString::Printf(TEXT("%s: %.2f s, %d shots"), *Sequence->GetName(), Seconds, Cameras.Shots.Num()));
 	return true;

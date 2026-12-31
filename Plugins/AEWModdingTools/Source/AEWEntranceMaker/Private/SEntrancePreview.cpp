@@ -1,10 +1,14 @@
 #include "SEntrancePreview.h"
 
 #include "Animation/AnimSequence.h"
+#include "CanvasItem.h"
+#include "CanvasTypes.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "EditorStyleSet.h"
 #include "EditorViewportClient.h"
+#include "Engine/Engine.h"
 #include "Engine/SkeletalMesh.h"
+#include "SceneView.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SSlider.h"
@@ -30,7 +34,10 @@ void SEntrancePreview::MakeScene()
 	const FRotator Slope = (Top - Foot).Rotation();
 	AddBlock((Top + Foot) * 0.5f - Slope.RotateVector(FVector(0.f, 0.f, 5.f)), FVector((Top - Foot).Size(), 427.f, 10.f), Slope, Walkway);
 	AddRing(FVector::ZeroVector);
-	Wrestler = AddWrestler();
+	for (USkeletalMeshComponent*& Wrestler : Wrestlers)
+	{
+		Wrestler = AddWrestler();
+	}
 }
 
 FText SEntrancePreview::GetEmptyText() const
@@ -53,27 +60,52 @@ void SEntrancePreview::PopulateViewportOverlays(TSharedRef<SOverlay> Overlay)
 void SEntrancePreview::SetModel(USkeletalMesh* InMesh)
 {
 	Mesh = InMesh;
-	if (Anim.IsValid())
+	for (int32 i = 0; i < FEntranceRequest::MaxWrestlers; ++i)
 	{
-		Show(Wrestler, InMesh, Anim.Get());
+		if (Anims[i].IsValid())
+		{
+			Show(Wrestlers[i], InMesh, Anims[i].Get());
+		}
 	}
 }
 
-void SEntrancePreview::SetAnimation(UAnimSequence* InAnim)
+void SEntrancePreview::SetAnimations(const TArray<UAnimSequence*>& InAnims)
 {
-	Anim.Reset(InAnim);
-	Seconds = InAnim ? InAnim->SequenceLength : 0.f;
+	for (int32 i = 0; i < FEntranceRequest::MaxWrestlers; ++i)
+	{
+		Anims[i].Reset(InAnims.IsValidIndex(i) ? InAnims[i] : nullptr);
+		Show(Wrestlers[i], Mesh.Get(), Anims[i].Get());
+	}
+	Seconds = EntranceCameras::Length(InAnims);
 	Time = 0.f;
 	bPlaying = false;
 	bThroughCameras = true;
-	Path.Load(InAnim);
-	Show(Wrestler, Mesh.Get(), InAnim);
+	Path.Load(InAnims);
+}
+
+void SEntrancePreview::DrawLabels(FViewport& InViewport, FSceneView& View, FCanvas& Canvas)
+{
+	if (!Anims[1].IsValid() || IsThroughCameras())
+	{
+		return;
+	}
+	for (int32 i = 0; i < FEntranceRequest::MaxWrestlers; ++i)
+	{
+		FVector2D Pixel;
+		if (Anims[i].IsValid() && View.WorldToPixel(Wrestlers[i]->GetBoneLocation(TEXT("J_Head")) + FVector(0.f, 0.f, 35.f), Pixel))
+		{
+			FCanvasTextItem Item(Pixel / Canvas.GetDPIScale(), FText::Format(LOCTEXT("Member", "Member {0}"), i + 1), GEngine->GetSmallFont(), FLinearColor(0.4f, 0.8f, 1.f));
+			Item.bCentreX = true;
+			Item.EnableShadow(FLinearColor::Black);
+			Canvas.DrawItem(Item);
+		}
+	}
 }
 
 float SEntrancePreview::FadeAmount() const
 {
 	const FEntranceCameras& Cameras = Request->Cameras;
-	if (!IsReady() || !IsThroughCameras())
+	if (!IsReady() || !IsThroughCameras() || Request->bVictory)
 	{
 		return 0.f;
 	}
@@ -89,25 +121,43 @@ void SEntrancePreview::Update()
 	{
 		return;
 	}
-	Wrestler->SetWorldLocationAndRotation(Request->Location, FRotator(0.f, Request->Yaw - 90.f, 0.f));
-	Wrestler->SetPosition(Time, false);
+	FVector Sum = FVector::ZeroVector;
+	int32 Count = 0;
+	for (int32 i = 0; i < FEntranceRequest::MaxWrestlers; ++i)
+	{
+		if (Anims[i].IsValid())
+		{
+			const FVector Moved = Request->Offsets[i] - Request->SavedOffsets[i];
+			Wrestlers[i]->SetWorldLocationAndRotation(Request->Location + FRotator(0.f, Request->Yaw, 0.f).RotateVector(Moved), FRotator(0.f, Request->Yaw - 90.f, 0.f));
+			Wrestlers[i]->SetPosition(FMath::Min(Time, Anims[i]->SequenceLength), false);
+			Sum += Moved;
+			++Count;
+		}
+	}
+	Path.Shift = Sum / FMath::Max(1, Count);
 
 	const TArray<FEntranceShot>& Shots = Request->Cameras.Shots;
 	if (Shots.Num() > 0 && Client.IsValid())
 	{
 		const int32 Index = EntranceCameras::ShotAt(Shots, Time);
-		const float Start = EntranceCameras::StartOf(Shots, Index);
-		const float End = EntranceCameras::EndOf(Shots, Index, Seconds);
-		Client->ViewFOV = EntranceCameras::FieldOfView(EntranceCameras::ViewAt(Shots[Index], Start, End, Time).Lens);
+		const FEntranceCamera View = EntranceCameras::Place(Shots, Index, Time, Seconds, Path, Request->Location, Request->Yaw);
+		Lens = View.Lens;
+		Client->ViewFOV = EntranceCameras::FieldOfView(View.Lens);
 		if (bThroughCameras)
 		{
-			FVector At;
-			FRotator Look;
-			EntranceCameras::Place(Shots[Index], Start, End, Time, Path, Request->Location, Request->Yaw, At, Look);
-			Client->SetViewLocation(At);
-			Client->SetViewRotation(Look);
+			Client->SetViewLocation(View.At);
+			Client->SetViewRotation(View.Look);
 		}
 	}
+}
+
+FEntranceCamera SEntrancePreview::GetView() const
+{
+	FEntranceCamera View;
+	View.At = GetViewAt();
+	View.Look = GetViewLook();
+	View.Lens = Lens;
+	return View;
 }
 
 void SEntrancePreview::RefreshStrip()
@@ -135,7 +185,7 @@ void SEntrancePreview::RefreshStrip()
 			{
 				return EntranceCameras::ShotAt(Request->Cameras.Shots, Time) == i ? FLinearColor(0.2f, 0.6f, 1.f) : FLinearColor(0.5f, 0.5f, 0.5f);
 			})
-			.ToolTipText(LOCTEXT("ShotTip", "Go to this shot."))
+			.ToolTipText(LOCTEXT("ShotTip", "Go to this shot. > = the camera glides to it without a cut."))
 			.OnClicked_Lambda([this, i]()
 			{
 				SetTime(EntranceCameras::StartOf(Request->Cameras.Shots, i) + 0.001f);
@@ -143,7 +193,11 @@ void SEntrancePreview::RefreshStrip()
 				return FReply::Handled();
 			})
 			[
-				SNew(STextBlock).Text(FText::AsNumber(i + 1))
+				SNew(STextBlock).Text_Lambda([this, i]()
+				{
+					const TArray<FEntranceShot>& Shots = Request->Cameras.Shots;
+					return FText::FromString((Shots.IsValidIndex(i) && i > 0 && Shots[i].bJoined ? TEXT("> ") : TEXT("")) + FString::FromInt(i + 1));
+				})
 			]
 		];
 	}

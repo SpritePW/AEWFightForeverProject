@@ -15,16 +15,18 @@ public:
 
 	void Construct(const FArguments& InArgs, const FEntranceRequest* InRequest);
 
-	void SetAnimation(UAnimSequence* InAnim);
+	void SetAnimations(const TArray<UAnimSequence*>& InAnims);
 	void SetModel(USkeletalMesh* InMesh);
 	void SetThroughCameras(bool bInThrough) { bThroughCameras = bInThrough; }
 	TSharedRef<SWidget> MakeTimeline();
 
 	bool IsThroughCameras() const { return bThroughCameras && Request->Cameras.Shots.Num() > 0; }
 	const FEntrancePath& GetPath() const { return Path; }
+	FEntranceCamera GetView() const;
 
-	virtual bool IsReady() const override { return Anim.IsValid(); }
+	virtual bool IsReady() const override { return Anims[0].IsValid(); }
 	virtual void OnTouched() override { bThroughCameras = false; }
+	virtual void DrawLabels(FViewport& InViewport, FSceneView& View, FCanvas& Canvas) override;
 
 protected:
 	virtual void MakeScene() override;
@@ -39,10 +41,11 @@ private:
 
 	const FEntranceRequest* Request = nullptr;
 	TSharedPtr<SHorizontalBox> Strip;
-	TStrongObjectPtr<UAnimSequence> Anim;
+	TStrongObjectPtr<UAnimSequence> Anims[FEntranceRequest::MaxWrestlers];
 	TWeakObjectPtr<USkeletalMesh> Mesh;
-	USkeletalMeshComponent* Wrestler = nullptr;
+	USkeletalMeshComponent* Wrestlers[FEntranceRequest::MaxWrestlers] = {};
 	FEntrancePath Path;
 	bool bThroughCameras = true;
+	float Lens = 25.f;
 	int32 StripCount = -1;
 };

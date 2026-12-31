@@ -32,6 +32,150 @@
 
 #define LOCTEXT_NAMESPACE "AEWToolUI"
 
+class SLiveNumber : public SCompoundWidget
+{
+public:
+	SLATE_BEGIN_ARGS(SLiveNumber) {}
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs, TFunction<float*()> InField, float InStep, float InLowest, TFunction<void()> InOnChanged)
+	{
+		Field = InField;
+		Step = InStep;
+		Lowest = InLowest;
+		OnChanged = InOnChanged;
+		ChildSlot
+		[
+			SAssignNew(Input, SEditableTextBox)
+			.SelectAllTextWhenFocused(true)
+			.SelectAllTextOnCommit(true)
+			.ClearKeyboardFocusOnCommit(false)
+			.Text(this, &SLiveNumber::GetText)
+			.OnTextChanged(this, &SLiveNumber::OnTyped)
+			.OnTextCommitted(this, &SLiveNumber::OnEntered)
+		];
+	}
+
+	virtual FReply OnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override
+	{
+		if (Event.GetEffectingButton() != EKeys::LeftMouseButton || Input->HasKeyboardFocus() || !Field())
+		{
+			return FReply::Unhandled();
+		}
+		Dragged = 0.f;
+		bDragging = false;
+		return FReply::Handled().CaptureMouse(SharedThis(this));
+	}
+
+	virtual FReply OnMouseMove(const FGeometry& Geometry, const FPointerEvent& Event) override
+	{
+		if (!HasMouseCapture())
+		{
+			return FReply::Unhandled();
+		}
+		Dragged += Event.GetCursorDelta().X;
+		if (!bDragging && FMath::Abs(Dragged) < 4.f)
+		{
+			return FReply::Handled();
+		}
+		bDragging = true;
+		if (const float* Value = Field())
+		{
+			Set(*Value + Event.GetCursorDelta().X * Step * (Event.IsShiftDown() ? 10.f : 1.f));
+		}
+		return FReply::Handled();
+	}
+
+	virtual FReply OnMouseButtonUp(const FGeometry& Geometry, const FPointerEvent& Event) override
+	{
+		if (!HasMouseCapture())
+		{
+			return FReply::Unhandled();
+		}
+		FReply Reply = FReply::Handled().ReleaseMouseCapture();
+		if (!bDragging)
+		{
+			Reply.SetUserFocus(Input.ToSharedRef(), EFocusCause::Mouse);
+		}
+		bDragging = false;
+		return Reply;
+	}
+
+	virtual FCursorReply OnCursorQuery(const FGeometry& Geometry, const FPointerEvent& Event) const override
+	{
+		return HasMouseCapture() && bDragging ? FCursorReply::Cursor(EMouseCursor::ResizeLeftRight) : FCursorReply::Unhandled();
+	}
+
+private:
+	FString Shown() const
+	{
+		const float* Value = Field();
+		if (!Value)
+		{
+			return FString();
+		}
+		FString Out = FString::Printf(TEXT("%.2f"), *Value);
+		while (Out.RemoveFromEnd(TEXT("0")))
+		{
+		}
+		Out.RemoveFromEnd(TEXT("."));
+		return Out == TEXT("-0") ? TEXT("0") : Out;
+	}
+
+	FText GetText() const
+	{
+		const float* Value = Field();
+		if (!Input.IsValid() || !Input->HasKeyboardFocus() || !Value || *Value != Last)
+		{
+			Typed = Shown();
+			Last = Value ? *Value : 0.f;
+		}
+		return FText::FromString(Typed);
+	}
+
+	void OnTyped(const FText& Text)
+	{
+		if (!Input.IsValid() || !Input->HasKeyboardFocus())
+		{
+			return;
+		}
+		Typed = Text.ToString();
+		const FString Number = Typed.TrimStartAndEnd().Replace(TEXT(","), TEXT("."));
+		if (Number.IsNumeric() && Number != TEXT("-") && Number != TEXT(".") && Number != TEXT("-.") && Number != Shown())
+		{
+			Set(FCString::Atof(*Number));
+		}
+	}
+
+	void OnEntered(const FText& Text, ETextCommit::Type How)
+	{
+		Typed = Shown();
+	}
+
+	void Set(float Value)
+	{
+		if (float* Target = Field())
+		{
+			*Target = FMath::Max(Lowest, Value);
+			Last = *Target;
+			if (OnChanged)
+			{
+				OnChanged();
+			}
+		}
+	}
+
+	TFunction<float*()> Field;
+	TFunction<void()> OnChanged;
+	TSharedPtr<SEditableTextBox> Input;
+	mutable FString Typed;
+	mutable float Last = 0.f;
+	float Step = 1.f;
+	float Lowest = 0.f;
+	float Dragged = 0.f;
+	bool bDragging = false;
+};
+
 namespace AEWToolUI
 {
 	TSharedRef<SWidget> MakeToolbar(TSharedRef<SWidget> Buttons, const TAttribute<FText>& Status, TSharedPtr<SWidget> StatusRight)
@@ -223,9 +367,14 @@ namespace AEWToolUI
 		return NumberField<int32>(Target, Lowest);
 	}
 
-	TSharedRef<SWidget> MakeFloat(float* Target)
+	TSharedRef<SWidget> MakeFloat(float* Target, float Step, TFunction<void()> OnChanged)
 	{
-		return NumberField<float>(Target, TOptional<float>());
+		return MakeLiveNumber([Target]() { return Target; }, Step, -MAX_flt, OnChanged);
+	}
+
+	TSharedRef<SWidget> MakeLiveNumber(TFunction<float*()> Field, float Step, float Lowest, TFunction<void()> OnChanged)
+	{
+		return SNew(SLiveNumber, Field, Step, Lowest, OnChanged);
 	}
 
 	TSharedRef<SWidget> MakeCheck(bool* Target)

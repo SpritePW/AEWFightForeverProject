@@ -46,7 +46,9 @@ namespace AEWToolUI
 
 	AEWMODDINGCORE_API TSharedRef<SWidget> MakeNumber(int32* Target, int32 Lowest = 0);
 
-	AEWMODDINGCORE_API TSharedRef<SWidget> MakeFloat(float* Target);
+	AEWMODDINGCORE_API TSharedRef<SWidget> MakeFloat(float* Target, float Step = 0.01f, TFunction<void()> OnChanged = nullptr);
+
+	AEWMODDINGCORE_API TSharedRef<SWidget> MakeLiveNumber(TFunction<float*()> Field, float Step, float Lowest, TFunction<void()> OnChanged);
 
 	AEWMODDINGCORE_API TSharedRef<SWidget> MakeCheck(bool* Target);
 

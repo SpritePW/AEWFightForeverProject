@@ -1,4 +1,5 @@
 #include "AEWArenaTools.h"
+#include "AI/NavigationSystemBase.h"
 #include "AEWArenaMakerSettings.h"
 #include "AEWPackaging.h"
 #include "Editor.h"
@@ -4366,8 +4367,29 @@ namespace
 		}
 	}
 
+	int32 RsLeaveOutOfNavigation(AActor* Actor, int32 Depth)
+	{
+		int32 Changed = 0;
+		TInlineComponentArray<UActorComponent*> Components(Actor);
+		for (UActorComponent* Component : Components)
+		{
+			if (Component->CanEverAffectNavigation())
+			{
+				Component->SetCanEverAffectNavigation(false);
+				++Changed;
+			}
+			UChildActorComponent* Child = Cast<UChildActorComponent>(Component);
+			if (Child && Child->GetChildActor() && Depth < 6)
+			{
+				Changed += RsLeaveOutOfNavigation(Child->GetChildActor(), Depth + 1);
+			}
+		}
+		return Changed;
+	}
+
 	void RsUpdateRingSetVisibility(UWorld* World, bool bForce)
 	{
+		int32 LeftOut = 0;
 		TArray<AActor*> Set = RsRingSet(World);
 		if (Set.Num() == 0)
 		{
@@ -4389,14 +4411,28 @@ namespace
 			}
 			RsSetHiddenState.Add(Ring, bHidden);
 			RsSetTreeHiddenInEditor(Ring, bHidden, 0);
+			const bool bLeaveOut = RsRingVariant(Ring) != 4;
+			if (bLeaveOut)
+			{
+				LeftOut += RsLeaveOutOfNavigation(Ring, 0);
+			}
 			const FName WallTag(*(TEXT("AEWShapeWallOf_") + Ring->GetName()));
 			for (TActorIterator<AActor> It(World); It; ++It)
 			{
-				if (It->Tags.Contains(WallTag) && It->IsTemporarilyHiddenInEditor() != bHidden)
+				if (It->Tags.Contains(WallTag))
 				{
-					It->SetIsTemporarilyHiddenInEditor(bHidden);
+					if (It->IsTemporarilyHiddenInEditor() != bHidden)
+					{
+						It->SetIsTemporarilyHiddenInEditor(bHidden);
+					}
+					LeftOut += bLeaveOut ? RsLeaveOutOfNavigation(*It, 0) : 0;
 				}
 			}
+		}
+		if (LeftOut > 0 && !World->IsGameWorld() && !IsRunningCommandlet())
+		{
+			FNavigationSystem::Build(*World);
+			UE_LOG(LogAEWRingType, Log, TEXT("%s: walkable area rebuilt round the 4-sided ring only (%d parts of the other rings left out)"), *World->GetName(), LeftOut);
 		}
 	}
 

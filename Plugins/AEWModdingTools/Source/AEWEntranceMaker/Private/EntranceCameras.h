@@ -20,11 +20,20 @@ struct FEntranceShot
 	bool bFollow = true;
 	bool bMoves = false;
 	bool bSoft = true;
+	bool bJoined = false;
+};
+
+struct FEntranceCamera
+{
+	FVector At = FVector::ZeroVector;
+	FRotator Look = FRotator::ZeroRotator;
+	float Lens = 25.f;
 };
 
 struct FEntranceCameras
 {
 	bool bKnown = false;
+	bool bInRing = false;
 	float FadeIn = 0.5f;
 	float FadeOut = 0.5f;
 	TArray<FEntranceShot> Shots;
@@ -33,7 +42,9 @@ struct FEntranceCameras
 class FEntrancePath
 {
 public:
-	bool Load(const UAnimSequence* Anim);
+	FVector Shift = FVector::ZeroVector;
+
+	bool Load(const TArray<UAnimSequence*>& Anims);
 	FVector At(float Time, const FVector& Location, float Yaw) const;
 
 private:
@@ -42,7 +53,9 @@ private:
 
 namespace EntranceCameras
 {
-	TArray<FEntranceShot> DefaultShots(float Seconds);
+	float Length(const TArray<UAnimSequence*>& Anims);
+
+	TArray<FEntranceShot> DefaultShots(float Seconds, int32 Wrestlers);
 
 	int32 ShotAt(const TArray<FEntranceShot>& Shots, float Time);
 
@@ -50,17 +63,21 @@ namespace EntranceCameras
 
 	float EndOf(const TArray<FEntranceShot>& Shots, int32 Index, float Seconds);
 
-	FEntranceView ViewAt(const FEntranceShot& Shot, float Start, float End, float Time);
+	int32 FirstOf(const TArray<FEntranceShot>& Shots, int32 Index);
 
-	void Place(const FEntranceShot& Shot, float Start, float End, float Time, const FEntrancePath& Path, const FVector& Location, float Yaw, FVector& OutAt, FRotator& OutLook);
+	int32 LastOf(const TArray<FEntranceShot>& Shots, int32 Index);
 
-	void SetFromView(FEntranceView& View, bool bFollow, float Start, float Time, const FEntrancePath& Path, const FVector& Location, float Yaw, const FVector& At, const FRotator& Look);
+	bool IsMoving(const TArray<FEntranceShot>& Shots, int32 Index);
+
+	FEntranceCamera Place(const TArray<FEntranceShot>& Shots, int32 Index, float Time, float Seconds, const FEntrancePath& Path, const FVector& Location, float Yaw);
+
+	FEntranceView MakeView(const FEntranceCamera& Camera, bool bFollow, float Start, float Time, const FEntrancePath& Path, const FVector& Location, float Yaw);
 
 	float FieldOfView(float Lens);
 
-	ULevelSequence* Build(const FString& Folder, const FString& Name, const UAnimSequence* Anim, const FVector& Location, float Yaw, const FEntranceCameras& Cameras, TArray<FString>& OutLog);
+	ULevelSequence* Build(const FString& Folder, const FString& Name, const TArray<UAnimSequence*>& Anims, const FVector& Location, float Yaw, const FEntranceCameras& Cameras, TArray<FString>& OutLog);
 
 	bool Read(const ULevelSequence* Sequence, FEntranceCameras& Out);
 
-	bool Update(ULevelSequence* Sequence, const UAnimSequence* Anim, const FVector& Location, float Yaw, const FEntranceCameras& Cameras, TArray<FString>& OutLog);
+	bool Update(ULevelSequence* Sequence, const TArray<UAnimSequence*>& Anims, const FVector& Location, float Yaw, const FEntranceCameras& Cameras, bool bNewPath, TArray<FString>& OutLog);
 }

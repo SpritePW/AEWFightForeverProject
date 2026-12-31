@@ -21,7 +21,7 @@ public:
 		FGlobalTabmanager::Get()->RegisterNomadTabSpawner(EntranceMakerTabName,
 			FOnSpawnTab::CreateRaw(this, &FAEWEntranceMakerModule::SpawnTab))
 			.SetDisplayName(LOCTEXT("TabTitle", "Entrance Maker"))
-			.SetTooltipText(LOCTEXT("TabTip", "Turn an entrance FBX into a playable entrance"))
+			.SetTooltipText(LOCTEXT("TabTip", "Turn FBX animations into entrances and victory celebrations"))
 			.SetMenuType(ETabSpawnerMenuType::Hidden);
 
 		UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FAEWEntranceMakerModule::RegisterMenus));
@@ -50,11 +50,11 @@ private:
 		FToolMenuOwnerScoped OwnerScoped(this);
 		AEWMenus::AddEntry(FString(), AEWMenus::ToolsSection(), 3, "OpenAEWEntranceMaker",
 			LOCTEXT("OpenLabel", "Entrance Maker"),
-			LOCTEXT("OpenTip", "Turn an entrance FBX into a playable entrance"),
+			LOCTEXT("OpenTip", "Turn FBX animations into entrances and victory celebrations"),
 			FUIAction(FExecuteAction::CreateLambda([]() { FGlobalTabmanager::Get()->TryInvokeTab(EntranceMakerTabName); })));
 		AEWToolUI::AddAssetEntry({ TEXT("LevelSequence"), TEXT("AnimMontage"), TEXT("AnimSequence") }, "AEWEditEntrance",
 			LOCTEXT("EditLabel", "Edit in Entrance Maker"), LOCTEXT("EditTip", "Change the entrance that uses this asset."),
-			[](const FAssetData& Asset) { return Asset.PackageName.ToString().StartsWith(EntranceMaker::Folder() + TEXT("/")); },
+			[](const FAssetData& Asset) { const FString Name = Asset.PackageName.ToString(); return Name.StartsWith(EntranceMaker::Folder() + TEXT("/")) || Name.StartsWith(EntranceMaker::Folder(true) + TEXT("/")); },
 			[this](const FAssetData& Asset) { AEWToolUI::EditIn(EntranceMakerTabName, Panel, Asset); });
 	}
 

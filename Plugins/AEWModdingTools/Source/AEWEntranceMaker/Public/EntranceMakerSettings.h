@@ -26,6 +26,9 @@ public:
 	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (ContentDir, DisplayName = "Entrance Folder", ToolTip = "Each entrance gets its own 000_<ID> folder here."))
 	FDirectoryPath EntranceFolder;
 
+	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (ContentDir, DisplayName = "Victory Folder", ToolTip = "Each victory celebration gets its own 000_<ID> folder here."))
+	FDirectoryPath VictoryFolder;
+
 	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (AllowedClasses = "DataTable", DisplayName = "Entrance Table", ToolTip = "New entrance rows go here. Must be a parent of Base Entrance Table."))
 	FSoftObjectPath EntranceTable;
 
@@ -37,6 +40,12 @@ public:
 
 	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (AllowedClasses = "DataTable", DisplayName = "Base Unlock Table", ToolTip = "Composite unlock table the game reads."))
 	FSoftObjectPath BaseUnlockTable;
+
+	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (AllowedClasses = "DataTable", DisplayName = "Victory Table", ToolTip = "New celebration rows go here. Must be a parent of Base Victory Table."))
+	FSoftObjectPath VictoryTable;
+
+	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (AllowedClasses = "DataTable", DisplayName = "Base Victory Table", ToolTip = "Composite victory table the game reads."))
+	FSoftObjectPath BaseVictoryTable;
 
 	UPROPERTY(EditAnywhere, config, Category = "Tables", meta = (DisplayName = "Entrance Template Row", ToolTip = "Row copied for new entrances. Empty = first stage entrance."))
 	FName EntranceTemplateRow;

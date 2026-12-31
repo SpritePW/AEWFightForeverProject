@@ -23,6 +23,7 @@ public:
 	void Advance(float DeltaSeconds);
 	void SetTime(float InTime);
 	void TogglePlay();
+	void Pause() { bPlaying = false; }
 	bool IsPlaying() const { return bPlaying; }
 	float GetTime() const { return Time; }
 	float GetSeconds() const { return Seconds; }
