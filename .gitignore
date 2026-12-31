@@ -12,3 +12,5 @@ Build/
 WindowsNoEditor/
 /Content/GameData/Levels/ModLevels/*
 !/Content/GameData/Levels/ModLevels/.gitkeep
+
+/Plugins/AEWModdingTools/ThirdParty/Retoc/oo2core*.dll
