@@ -1,9 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "EntranceCameras.h"
 
+class UAnimSequence;
 class UDataTable;
 class ULevelSequence;
+struct FAEWDeletePlan;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogAEWEntranceMaker, Log, All);
 
@@ -21,6 +24,7 @@ struct FEntranceRequest
 	bool bOverwrite = false;
 	bool bEditing = false;
 	bool bOwnNames = true;
+	FEntranceCameras Cameras;
 };
 
 struct FEntranceSidecar
@@ -72,6 +76,10 @@ namespace EntranceMaker
 	TArray<FName> MadeEntrances(const FEntranceMakerTables& Tables);
 
 	bool SaveFields(const FEntranceMakerTables& Tables, const FEntranceRequest& Request, TArray<FString>& OutLog);
+
+	bool PlanDelete(const FEntranceMakerTables& Tables, FName Row, FAEWDeletePlan& OutPlan, TArray<FString>& OutLog);
+
+	void LoadAssets(const FEntranceMakerTables& Tables, FName Row, UAnimSequence*& OutAnim, ULevelSequence*& OutSequence);
 
 	bool FitSequence(ULevelSequence* Sequence, float Seconds, bool bStretch, float FadeOutSeconds, TArray<FString>& OutLog);
 }

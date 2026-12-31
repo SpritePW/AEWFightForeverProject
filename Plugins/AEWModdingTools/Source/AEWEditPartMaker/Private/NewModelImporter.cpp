@@ -2,6 +2,7 @@
 #include "CustomModel.h"
 #include "EditPartMakerCore.h"
 #include "EditPartMakerSettings.h"
+#include "SkinHairMatch.h"
 #include "ModelCloth.h"
 #include "AEWTableUtils.h"
 
@@ -877,6 +878,8 @@ namespace NewModelImporter
 			Mesh->PostEditChange();
 			Mesh->MarkPackageDirty();
 			Result.Packages.AddUnique(Mesh->GetOutermost());
+
+			SkinHairMatch::Match(Mesh, Result.Packages, Log);
 
 			const FString ClothFile = ModelCloth::FileFor(FbxFile);
 			if (!ClothFile.IsEmpty())

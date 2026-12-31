@@ -1,5 +1,7 @@
 #include "SAnimImporter.h"
+#include "SMovePreview.h"
 #include "AnimImporterSettings.h"
+#include "AEWDelete.h"
 #include "AEWMadeList.h"
 #include "AEWToolUI.h"
 #include "MoveMaker.h"
@@ -29,6 +31,7 @@
 #include "Widgets/Input/SNumericEntryBox.h"
 #include "Widgets/Input/SSearchBox.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SSplitter.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SNullWidget.h"
 #include "Widgets/Text/STextBlock.h"
@@ -52,13 +55,34 @@ void SAnimImporter::Construct(const FArguments& InArgs)
 				[this]() { return IsEditing() || (Request.MoveTemplate > 0 && MissingParts().Num() == 0); }, [this]() { IsEditing() ? SaveEdit() : MakeNew(); })),
 		AEWToolUI::ShowIf([this]() { return !IsEditing() && !Request.bAddMove; },
 			AEWToolUI::MakePrimaryButton(LOCTEXT("MakeAnimations", "Make animations"), LOCTEXT("MakeAnimationsTip", "Import without adding a move."), [this]() { MakeNew(); },
-				TAttribute<bool>::Create([this]() { return Files.Num() > 0; }))) };
+				TAttribute<bool>::Create([this]() { return Files.Num() > 0; }))),
+		AEWToolUI::ShowIf([this]() { return IsEditing(); },
+			AEWToolUI::MakeDangerButton(LOCTEXT("DeleteMove", "Delete..."), LOCTEXT("DeleteMoveTip", "Delete this move with its rows, unlock and animations."),
+				[this]() { DeleteEdited(); })) };
 	Window.Maintenance = {
 		AEWToolUI::MakeButton(LOCTEXT("Reload", "Reload tables"), LOCTEXT("ReloadTip", "Read the tables again."), [this]() { ReadSounds(); RefreshList(); }) };
 	Window.Status = TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SAnimImporter::GetStatusText));
-	Window.List = SAssignNew(List, SMadeList)
-		.Columns({ LOCTEXT("ColId", "ID"), LOCTEXT("ColName", "Name"), LOCTEXT("ColType", "Type"), LOCTEXT("ColSet", "Set") })
-		.OnPicked([this](const FString& Key) { EditAsset(AEWToolUI::FindAsset(Key)); });
+	SAssignNew(Preview, SMovePreview, &Request);
+	Window.List = SNew(SSplitter)
+		.Orientation(Orient_Vertical)
+		+ SSplitter::Slot().Value(0.7f)
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().FillHeight(1.f)
+			[
+				Preview.ToSharedRef()
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0, 4)
+			[
+				Preview->MakeTimeline([this]() { SoundHere(); })
+			]
+		]
+		+ SSplitter::Slot().Value(0.3f)
+		[
+			SAssignNew(List, SMadeList)
+			.Columns({ LOCTEXT("ColId", "ID"), LOCTEXT("ColName", "Name"), LOCTEXT("ColType", "Type"), LOCTEXT("ColSet", "Set") })
+			.OnPicked([this](const FString& Key) { EditAsset(AEWToolUI::FindAsset(Key)); })
+		];
 	Window.Main = {
 		AEWToolUI::MakeSection(LOCTEXT("MoveSection", "Move"), AEWToolUI::MakeFields({
 			AEWToolUI::MakeRow(LOCTEXT("Set", "Set name"), AEWToolUI::EnableIf([this]() { return !IsEditing(); }, AEWToolUI::MakeTextField(&Request.SetName)), LOCTEXT("SetTip", "Folder and start of the asset names.")),
@@ -158,6 +182,7 @@ void SAnimImporter::Construct(const FArguments& InArgs)
 	Window.Log = &LogText;
 	Request.bAddMove = true;
 	ChildSlot[ AEWToolUI::MakeToolWindow(Window) ];
+	GetMutableDefault<UAnimImporterSettings>()->OnSettingChanged().AddSP(this, &SAnimImporter::OnSettingsChanged);
 	ReadSounds();
 	RefreshList();
 	SuggestIds();
@@ -165,8 +190,39 @@ void SAnimImporter::Construct(const FArguments& InArgs)
 	AddLog(TEXT("Set the fields, pick the animations, then Make move. To change one, click it in the list."));
 }
 
+void SAnimImporter::ShowPreview()
+{
+	const UAnimImporterSettings* Settings = GetDefault<UAnimImporterSettings>();
+	FString Problem;
+	USkeletalMesh* Model = SAEWPreview::FindModel(Settings->PreviewModel, Settings->Skeleton, Problem);
+	USkeletalMesh* Opponent = SAEWPreview::FindModel(Settings->PreviewOpponent, Settings->Skeleton, Problem);
+	if (!Problem.IsEmpty())
+	{
+		AddLog(Problem);
+	}
+	Preview->SetMove(&Edit, Model, Opponent);
+}
+
+void SAnimImporter::OnSettingsChanged(UObject*, FPropertyChangedEvent&)
+{
+	if (IsEditing())
+	{
+		ShowPreview();
+	}
+}
+
+void SAnimImporter::SoundHere()
+{
+	FMoveSound Sound;
+	Sound.Role = Preview->GetFirstRole();
+	Sound.Frame = Preview->GetFrame();
+	Request.Sounds.Add(Sound);
+	RebuildSounds();
+}
+
 void SAnimImporter::StartNew()
 {
+	Preview->SetMove(nullptr, nullptr, nullptr);
 	const FString Set = Request.SetName;
 	Request = FAnimImportRequest();
 	Request.SetName = Set;
@@ -188,6 +244,7 @@ void SAnimImporter::EditAsset(const FAssetData& Asset)
 		WantedType = 0;
 		WantedEnding = 0;
 		Files.Reset();
+		ShowPreview();
 		List->Select(FString());
 		for (const TWeakObjectPtr<UAnimMontage>& Montage : Edit.Montages)
 		{
@@ -259,6 +316,31 @@ void SAnimImporter::SaveEdit()
 		RebuildSounds();
 		RefreshList();
 	}
+}
+
+void SAnimImporter::DeleteEdited()
+{
+	TArray<FString> Lines;
+	FAEWDeletePlan Plan;
+	if (!AnimImporter::PlanDelete(Edit, Plan, Lines))
+	{
+		AddLogs(Lines);
+		return;
+	}
+	if (!AEWDelete::Ask(Plan))
+	{
+		return;
+	}
+	AddLog(TEXT("---- delete ") + Plan.What);
+	Preview->SetMove(nullptr, nullptr, nullptr);
+	if (Plan.Packages.Contains(FPackageName::ObjectPathToPackageName(Request.NotifySource)))
+	{
+		Request.NotifySource.Reset();
+	}
+	Lines.Add(AEWDelete::Run(Plan, Lines) ? TEXT("Done.") : TEXT("Failed - see the errors above."));
+	AddLogs(Lines);
+	RefreshList();
+	StartNew();
 }
 
 TSharedRef<SWidget> SAnimImporter::MakeFrame(int32* Target, int32 Unset)
@@ -733,6 +815,7 @@ TSharedRef<SWidget> SAnimImporter::MakePart(int32 Role, const FText& Label)
 bool SAnimImporter::Import()
 {
 	AddLog(TEXT("---- import"));
+	Preview->SetMove(nullptr, nullptr, nullptr);
 	TArray<FString> Lines;
 	TArray<UObject*> Assets;
 	const bool bGood = AnimImporter::Import(Request.bAddMove ? TArray<FString>() : Files, Request, Assets, Lines);
@@ -747,6 +830,10 @@ bool SAnimImporter::Import()
 			RefreshList();
 			EditAsset(FAssetData(*Montage));
 		}
+	}
+	if (IsEditing() && !Preview->IsReady())
+	{
+		ShowPreview();
 	}
 	return bGood;
 }

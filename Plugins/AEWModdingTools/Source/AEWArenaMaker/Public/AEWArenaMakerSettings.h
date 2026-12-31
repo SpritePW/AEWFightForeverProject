@@ -12,6 +12,14 @@ enum class EAEWCrowdType : uint8
 	Billboards UMETA(DisplayName = "Billboards")
 };
 
+UENUM()
+enum class EAEWCrowdPose : uint8
+{
+	Standing UMETA(DisplayName = "Standing"),
+	Chairs UMETA(DisplayName = "On chairs"),
+	Stands UMETA(DisplayName = "In stands")
+};
+
 UCLASS(config = Editor, defaultconfig, meta = (DisplayName = "Arena Maker"))
 class AEWARENAMAKER_API UAEWArenaMakerSettings : public UDeveloperSettings
 {
@@ -97,11 +105,20 @@ public:
 	UPROPERTY(EditAnywhere, config, Category = "Audience", meta = (DisplayName = "Type", ToolTip = "Distance: people near the ring, billboards further out."))
 	EAEWCrowdType AudienceCrowdType = EAEWCrowdType::ByDistance;
 
+	UPROPERTY(EditAnywhere, config, Category = "Audience", meta = (DisplayName = "Pose", ToolTip = "Standing, or sitting: On chairs has the feet in front, In stands has them pulled back."))
+	EAEWCrowdPose AudiencePose = EAEWCrowdPose::Standing;
+
+	UPROPERTY(EditAnywhere, config, Category = "Audience", meta = (DisplayName = "Seated Height", ClampMin = "-300", ClampMax = "300", ToolTip = "Moves seated people up or down (cm)."))
+	float AudienceSeatedHeight = 0.f;
+
 	UPROPERTY(EditAnywhere, config, Category = "Audience", meta = (DisplayName = "Billboards From", ClampMin = "0", ToolTip = "Beyond this distance from the ring (cm), use billboards. 0 = never."))
 	float AudienceBillboardDistance = 0.f;
 
 	UPROPERTY(EditAnywhere, config, Category = "Audience", meta = (AllowedClasses = "World", DisplayName = "Crowd Source", ToolTip = "Level whose crowd is copied when the arena has none."))
 	FSoftObjectPath AudienceTemplateLevel = FSoftObjectPath(TEXT("/Game/GameData/Levels/ArenaBase/Audience/ArenaAudience_01.ArenaAudience_01"));
+
+	UPROPERTY(EditAnywhere, config, Category = "Editor Preview", meta = (DisplayName = "Show Game Textures", ToolTip = "Shows the game's own textures and materials in the level editor. Nothing changes in the game. Off counts after a restart."))
+	bool bShowGameLook = true;
 
 	UPROPERTY(EditAnywhere, config, Category = "Ring Type", meta = (DisplayName = "Rope Distance", ClampMin = "200", ClampMax = "500", Units = "cm", ToolTip = "Ring centre to the ropes with 6 or 8 sides. 312 = same as the square ring."))
 	float RingTypeRopeDistance = 312.f;

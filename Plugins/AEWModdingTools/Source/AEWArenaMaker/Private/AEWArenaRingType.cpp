@@ -33,6 +33,7 @@
 #include "UObject/UnrealType.h"
 #include "UObject/Package.h"
 #include "UObject/GCObject.h"
+#include "AEWGameLook.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/Material.h"
@@ -3807,7 +3808,7 @@ namespace
 	UMaterialInterface* RsPreviewWrap(UMaterialInterface* Material)
 	{
 		UMaterial* Base = RsPreviewBase.Get();
-		if (!Material || !Base || Material->GetBaseMaterial() == Base || !RsIsCookedAsset(Material->GetBaseMaterial()))
+		if (!Material || !Base || Material->GetBaseMaterial() == Base || !(RsIsCookedAsset(Material->GetBaseMaterial()) || AEWGameLook::IsStandIn(Material->GetBaseMaterial())))
 		{
 			return Material;
 		}
@@ -6507,7 +6508,33 @@ namespace
 	}
 }
 
-int32 UAEWArenaTools::MakeArenaRings(bool bRebuild, bool bDefaultLook)
+bool UAEWArenaTools::ReadRingParts(UWorld* World, TMap<FName, UClass*>& OutParts)
+{
+	OutParts.Reset();
+	if (!World || !World->PersistentLevel)
+	{
+		return false;
+	}
+	AActor* Source = nullptr;
+	for (AActor* Actor : World->PersistentLevel->Actors)
+	{
+		if (!Actor || Actor->IsPendingKill() || !RsIsRingClass(Actor->GetClass()) || Actor->IsChildActor() || Actor->Tags.Contains(FName(TEXT("AEWRing2"))))
+		{
+			continue;
+		}
+		if (!Source || (Actor->Tags.Contains(RsRingSetTag) && RsRingVariant(Actor) == 4))
+		{
+			Source = Actor;
+		}
+	}
+	if (Source)
+	{
+		OutParts = RsReadPartClasses(Source);
+	}
+	return OutParts.Num() > 0;
+}
+
+int32 UAEWArenaTools::MakeArenaRings(bool bRebuild, bool bDefaultLook, const TMap<FName, UClass*>* NewParts)
 {
 	UWorld* World = RsEditorWorld();
 	if (!World || !ArenaHasRing())
@@ -6526,6 +6553,13 @@ int32 UAEWArenaTools::MakeArenaRings(bool bRebuild, bool bDefaultLook)
 			RsTakeOffRingChanges(World);
 		}
 		RsClearRingSet(World);
+		if (NewParts)
+		{
+			for (AActor* Ring : RsAllRingActors(World))
+			{
+				RsGivePartClasses(Ring, *NewParts);
+			}
+		}
 	}
 	const int32 Made = CreateRingSet();
 	if (Made == 0)

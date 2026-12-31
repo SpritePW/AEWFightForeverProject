@@ -1,5 +1,8 @@
 #include "AEWArenaTools.h"
 #include "AEWArenaMakerSettings.h"
+#include "AEWSeatedCrowd.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/SkeletalMeshActor.h"
 #include "Editor.h"
 #include "EngineUtils.h"
 #include "Engine/Level.h"
@@ -598,6 +601,8 @@ namespace
 		float Curve = 0.f;
 		float Slope = 30.f;
 		EAEWCrowdType Type = EAEWCrowdType::ByDistance;
+		EAEWCrowdPose Pose = EAEWCrowdPose::Standing;
+		float SeatedHeight = 0.f;
 	};
 
 	struct FSpot
@@ -608,6 +613,9 @@ namespace
 		float Yaw = 0.f;
 		bool bBillboard = false;
 		int32 Template = 0;
+		int32 Clip = INDEX_NONE;
+		float ClipShare = 0.f;
+		float ClipRate = 1.f;
 	};
 
 	struct FArea
@@ -628,6 +636,8 @@ namespace
 		TArray<FArea> Areas;
 		TArray<FCrowdTemplate> People;
 		TArray<FCrowdTemplate> Billboards;
+		AEWSeatedCrowd::FClips Clips;
+		TArray<int32> CanSit;
 		TStrongObjectPtr<UWorld> TemplateWorld;
 		FString TemplateSource;
 		FVector Ring = FVector::ZeroVector;
@@ -777,6 +787,63 @@ namespace
 		return false;
 	}
 
+	bool IsSeated(const FFillContext& Ctx)
+	{
+		return Ctx.Options.Pose != EAEWCrowdPose::Standing && Ctx.Options.Type != EAEWCrowdType::Billboards && Ctx.CanSit.Num() > 0;
+	}
+
+	const TArray<TWeakObjectPtr<UAnimSequence>>& ClipsFor(const FFillContext& Ctx)
+	{
+		return Ctx.Options.Pose == EAEWCrowdPose::Chairs ? Ctx.Clips.Chairs : Ctx.Clips.Stands;
+	}
+
+	UAnimSequence* ClipOf(const FFillContext& Ctx, const FSpot& Spot)
+	{
+		const TArray<TWeakObjectPtr<UAnimSequence>>& List = ClipsFor(Ctx);
+		return List.IsValidIndex(Spot.Clip) ? List[Spot.Clip].Get() : nullptr;
+	}
+
+	void PrepareSeated(FFillContext& Ctx)
+	{
+		if (Ctx.Options.Pose == EAEWCrowdPose::Standing || Ctx.CanSit.Num() > 0)
+		{
+			return;
+		}
+		TArray<FString> Log;
+		if (Ctx.Clips.Num() == 0)
+		{
+			AEWSeatedCrowd::Get(Ctx.Clips, Log);
+		}
+		if (Ctx.Clips.Chairs.Num() > 0 && Ctx.Clips.Stands.Num() > 0)
+		{
+			for (int32 i = 0; i < Ctx.People.Num(); ++i)
+			{
+				const AActor* Source = Ctx.People[i].Actor.Get();
+				const USkeletalMeshComponent* Skel = Source ? Source->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
+				if (Skel && AEWSeatedCrowd::CanSit(Skel->SkeletalMesh, Ctx.Clips))
+				{
+					Ctx.CanSit.Add(i);
+				}
+			}
+			if (Ctx.CanSit.Num() == 0)
+			{
+				Log.Add(TEXT("None of this arena's crowd models can use the seated clips."));
+			}
+		}
+		for (const FString& Line : Log)
+		{
+			UE_LOG(LogAEWAudience, Display, TEXT("%s"), *Line);
+		}
+		if (Log.Num() > 0)
+		{
+			Toast(FString::Join(Log, TEXT("\n")), Ctx.CanSit.Num() > 0);
+		}
+		if (Ctx.CanSit.Num() == 0)
+		{
+			Ctx.Options.Pose = EAEWCrowdPose::Standing;
+		}
+	}
+
 	void ComputeSpots(FFillContext& Ctx)
 	{
 		const FFillOptions& O = Ctx.Options;
@@ -794,6 +861,7 @@ namespace
 		Ctx.PeopleCount = 0;
 		Ctx.BillboardCount = 0;
 		TArray<float> Heights;
+		const bool bSit = IsSeated(Ctx);
 		for (FArea& Area : Ctx.Areas)
 		{
 			const FAreaMarker* Marker = Area.Marker != INDEX_NONE ? &Ctx.Markers[Area.Marker] : nullptr;
@@ -845,6 +913,9 @@ namespace
 				const int32 Pick = Random.RandHelper(1 << 20);
 				float CurveTurn = 0.f;
 				const FVector XY = Frame.Point(AcrossPos - AcrossLength * 0.5f, DepthPos - DepthLength * 0.5f, CurveTurn);
+				const bool bBillboard = bAllBillboards || (!bAllPeople && BillboardDistance > 0.f && FVector::Dist2D(XY, Ctx.Ring) > BillboardDistance);
+				const bool bSeated = bSit && !bBillboard;
+				const FVector Feet = bSeated ? XY + FRotator(0.f, AreaYaw + CurveTurn, 0.f).Vector() * 42.f : XY;
 
 				const float Limit = Marker ? Marker->Location.Z + 100.f : TNumericLimits<float>::Max();
 				bool bFound = false;
@@ -856,7 +927,7 @@ namespace
 					{
 						continue;
 					}
-					D->Heights(XY.X, XY.Y, Ctx.MinNormalZ, Heights);
+					D->Heights(Feet.X, Feet.Y, Ctx.MinNormalZ, Heights);
 					for (float Z : Heights)
 					{
 						if (Z <= Limit && (!bFound || Z > BestZ))
@@ -882,9 +953,19 @@ namespace
 				FSpot Spot;
 				Spot.Area = Area.Label;
 				Spot.Surface = BestSurface;
-				Spot.Location = FVector(XY.X, XY.Y, BestZ);
-				Spot.bBillboard = bAllBillboards || (!bAllPeople && BillboardDistance > 0.f && FVector::Dist2D(Spot.Location, Ctx.Ring) > BillboardDistance);
-				Spot.Template = Pick % (Spot.bBillboard ? Ctx.Billboards.Num() : Ctx.People.Num());
+				Spot.Location = FVector(XY.X, XY.Y, bSeated ? BestZ + O.SeatedHeight : BestZ);
+				Spot.bBillboard = bBillboard;
+				if (bSeated)
+				{
+					Spot.Template = Ctx.CanSit[Pick % Ctx.CanSit.Num()];
+					Spot.Clip = Random.RandHelper(ClipsFor(Ctx).Num());
+					Spot.ClipShare = Random.FRand();
+					Spot.ClipRate = Random.FRandRange(0.9f, 1.08f);
+				}
+				else
+				{
+					Spot.Template = Pick % (Spot.bBillboard ? Ctx.Billboards.Num() : Ctx.People.Num());
+				}
 				Spot.Yaw = AreaYaw + CurveTurn;
 				Ctx.Spots.Add(Spot);
 				(Spot.bBillboard ? Ctx.BillboardCount : Ctx.PeopleCount)++;
@@ -908,6 +989,11 @@ namespace
 	{
 		const FRotator Rotation(Spot.bBillboard ? Source->GetActorRotation().Pitch : 0.f, Spot.Yaw + T.YawOffset, Spot.bBillboard ? Source->GetActorRotation().Roll : 0.f);
 		return FTransform(Rotation, Spot.Location + FVector(0.f, 0.f, T.ZOffset), Source->GetActorScale3D());
+	}
+
+	FTransform SeatTransform(const FSpot& Spot)
+	{
+		return FTransform(FRotator(0.f, Spot.Yaw - 90.f, 0.f), Spot.Location);
 	}
 
 	TMap<TPair<UClass*, UClass*>, FTransform> DefaultLocalCache;
@@ -1042,16 +1128,23 @@ namespace
 				Ctx.PoolTemplate.Add(INDEX_NONE);
 			}
 			USkeletalMeshComponent* Comp = Ctx.PersonPool[PersonIndex]->Get();
-			if (Ctx.PoolTemplate[PersonIndex] != Spot.Template)
+			UAnimSequence* Clip = ClipOf(Ctx, Spot);
+			const int32 Key = Clip ? Spot.Template + (Spot.Clip + 1 + (Ctx.Options.Pose == EAEWCrowdPose::Chairs ? 0 : 100)) * 100000 : Spot.Template;
+			if (Ctx.PoolTemplate[PersonIndex] != Key)
 			{
+				const bool bWasSeated = Ctx.PoolTemplate[PersonIndex] >= 100000;
 				Comp->bNoSkeletonUpdate = false;
 				Comp->SetSkeletalMesh(SourceSkel->SkeletalMesh);
 				CopyMaterials(SourceSkel, Comp);
 				Comp->SetRelativeScale3D(FVector::OneVector);
-				Ctx.PoolTemplate[PersonIndex] = Spot.Template;
+				if (Clip || bWasSeated)
+				{
+					AEWSeatedCrowd::Pose(Comp, Clip, Spot.ClipShare);
+				}
+				Ctx.PoolTemplate[PersonIndex] = Key;
 			}
 			const FTransform Local = DefaultComponentLocal(Source->GetClass(), USkeletalMeshComponent::StaticClass());
-			Comp->SetWorldTransform(Local * ActorTransform);
+			Comp->SetWorldTransform(Clip ? SeatTransform(Spot) : Local * ActorTransform);
 			Comp->SetVisibility(true);
 			++PersonIndex;
 		}
@@ -1153,6 +1246,8 @@ namespace
 		S->AudienceStraightness = FMath::Clamp(O.Straight, 0.f, 1.f);
 		S->AudienceBillboardDistance = FMath::Max(O.Billboard, 0.f);
 		S->AudienceCrowdType = O.Type;
+		S->AudiencePose = O.Pose;
+		S->AudienceSeatedHeight = FMath::Clamp(O.SeatedHeight, -300.f, 300.f);
 		S->SaveConfig();
 		S->UpdateDefaultConfigFile();
 	}
@@ -1227,27 +1322,41 @@ namespace
 			{
 				continue;
 			}
-			const FTransform Where = SpotTransform(T, Source, Spot);
+			UAnimSequence* Clip = ClipOf(Ctx, Spot);
+			USkeletalMeshComponent* SourceSkel = Clip ? Source->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
+			const bool bSeated = SourceSkel != nullptr;
+			const FTransform Where = bSeated ? SeatTransform(Spot) : SpotTransform(T, Source, Spot);
 			const FVector Location = Where.GetLocation();
 			const FRotator Rotation = Where.Rotator();
 			FActorSpawnParameters Params;
 			Params.OverrideLevel = Target;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-			AActor* New = World->SpawnActor<AActor>(Source->GetClass(), Location, Rotation, Params);
+			AActor* New = World->SpawnActor<AActor>(bSeated ? ASkeletalMeshActor::StaticClass() : Source->GetClass(), Location, Rotation, Params);
 			if (!New)
 			{
 				continue;
 			}
 			New->Modify();
-			EditorUtilities::CopyActorProperties(Source, New, Copy);
+			if (bSeated)
+			{
+				USkeletalMeshComponent* Skel = CastChecked<ASkeletalMeshActor>(New)->GetSkeletalMeshComponent();
+				Skel->SetMobility(EComponentMobility::Movable);
+				Skel->SetSkeletalMesh(SourceSkel->SkeletalMesh);
+				CopyMaterials(SourceSkel, Skel);
+				AEWSeatedCrowd::Play(Skel, Clip, Spot.ClipShare, Spot.ClipRate);
+			}
+			else
+			{
+				EditorUtilities::CopyActorProperties(Source, New, Copy);
+				New->SetActorScale3D(Source->GetActorScale3D());
+			}
 			New->SetActorLocationAndRotation(Location, Rotation);
-			New->SetActorScale3D(Source->GetActorScale3D());
 			New->Tags.AddUnique(GeneratedTag);
 			New->Tags.AddUnique(SourceTag(Spot.Surface));
 			New->Tags.AddUnique(AreaTag(Spot.Area));
 			int32& Count = PerArea.FindOrAdd(Spot.Area);
 			++Count;
-			New->SetActorLabel(FString::Printf(TEXT("%s_%s_%03d"), Spot.bBillboard ? TEXT("CrowdBillboard") : TEXT("Crowd"), *Spot.Area, Count));
+			New->SetActorLabel(FString::Printf(TEXT("%s_%s_%03d"), Spot.bBillboard ? TEXT("CrowdBillboard") : bSeated ? TEXT("CrowdSeated") : TEXT("Crowd"), *Spot.Area, Count));
 			New->SetFolderPath(FName(*(TEXT("Audience/Generated/") + Spot.Area)));
 			New->PostEditChange();
 			Members.FindOrAdd(Spot.Area).Add(New);
@@ -1350,6 +1459,29 @@ namespace
 			+ SHorizontalBox::Slot().AutoWidth()[ Radio(EAEWCrowdType::Billboards, LOCTEXT("TypeBillboards", "Billboards")) ]
 		];
 		++Line;
+		auto PoseRadio = [Ctx](EAEWCrowdPose Pose, const FText& Text)
+		{
+			return SNew(SCheckBox)
+				.Style(FEditorStyle::Get(), "RadioButton")
+				.IsEnabled_Lambda([Ctx]() { return Ctx->Options.Type != EAEWCrowdType::Billboards; })
+				.IsChecked_Lambda([Ctx, Pose]() { return Ctx->Options.Pose == Pose ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+				.OnCheckStateChanged_Lambda([Ctx, Pose](ECheckBoxState) { Ctx->Options.Pose = Pose; Ctx->bDirty = true; })
+				[
+					SNew(STextBlock).Text(Text)
+				];
+		};
+		Grid->AddSlot(0, Line).Padding(0.f, 3.f, 12.f, 3.f).VAlign(VAlign_Center)
+		[
+			SNew(STextBlock).Text(LOCTEXT("OptPose", "Pose")).ToolTipText(LOCTEXT("OptPoseTip", "On chairs: feet in front, for floor seats. In stands: feet pulled back, for benches and rows of seats. Billboards always stand."))
+		];
+		Grid->AddSlot(1, Line).Padding(0.f, 3.f)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 10.f, 0.f)[ PoseRadio(EAEWCrowdPose::Standing, LOCTEXT("PoseStanding", "Standing")) ]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 10.f, 0.f)[ PoseRadio(EAEWCrowdPose::Chairs, LOCTEXT("PoseChairs", "On chairs")) ]
+			+ SHorizontalBox::Slot().AutoWidth()[ PoseRadio(EAEWCrowdPose::Stands, LOCTEXT("PoseStands", "In stands")) ]
+		];
+		++Line;
 		auto AddRow = [&Grid, &Line, Ctx](const FText& Label, const FText& Tip, float FFillOptions::* Member, float Scale, float Min, float Max, float Step, TAttribute<bool> Enabled = true)
 		{
 			Grid->AddSlot(0, Line).Padding(0.f, 3.f, 12.f, 3.f).VAlign(VAlign_Center)
@@ -1402,6 +1534,9 @@ namespace
 		AddRow(LOCTEXT("OptBillboard", "Billboards from"), LOCTEXT("OptBillboardTip", "With Type Distance: spots beyond this (cm) get billboards. 0 = none."), &FFillOptions::Billboard, 1.f, 0.f, 100000.f, 100.f,
 			TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([Ctx]() { return Ctx->Options.Type == EAEWCrowdType::ByDistance; })));
 
+		AddRow(LOCTEXT("OptSeatedHeight", "Seated height"), LOCTEXT("OptSeatedHeightTip", "Moves seated people up or down (cm). 0 = feet on the floor in front of the seat."), &FFillOptions::SeatedHeight, 1.f, -300.f, 300.f, 1.f,
+			TAttribute<bool>::Create(TAttribute<bool>::FGetter::CreateLambda([Ctx]() { return Ctx->Options.Pose != EAEWCrowdPose::Standing && Ctx->Options.Type != EAEWCrowdType::Billboards; })));
+
 		const FText Where = FText::FromString(Ctx->Markers.Num() > 0
 			? FString::Printf(TEXT("%d marker(s). Move or rotate a marker to move its block."), Ctx->Markers.Num())
 			: FString::Printf(TEXT("%d mesh(es)"), Ctx->Surfaces.Num()));
@@ -1443,6 +1578,7 @@ namespace
 					[
 						SNew(SButton).Text(LOCTEXT("OptFillButton", "Fill")).OnClicked_Lambda([Ctx, Close]()
 						{
+							PrepareSeated(*Ctx);
 							ComputeSpots(*Ctx);
 							if (Ctx->Spots.Num() > 3000)
 							{
@@ -1512,6 +1648,7 @@ namespace
 			if (Ctx->bDirty)
 			{
 				Ctx->bDirty = false;
+				PrepareSeated(*Ctx);
 				ComputeSpots(*Ctx);
 				DrawPreview(*Ctx);
 			}
@@ -1684,9 +1821,23 @@ int32 UAEWArenaTools::FillAudienceFromSelected()
 	Ctx->Options.Straight = FMath::Clamp(S->AudienceStraightness, 0.f, 1.f);
 	Ctx->Options.Billboard = S->AudienceBillboardDistance;
 	Ctx->Options.Type = S->AudienceCrowdType;
+	Ctx->Options.Pose = S->AudiencePose;
+	Ctx->Options.SeatedHeight = FMath::Clamp(S->AudienceSeatedHeight, -300.f, 300.f);
 	Ctx->bDirty = true;
 	OpenFillWindow(Ctx);
 	return 0;
+}
+
+int32 UAEWArenaTools::MakeSeatedCrowd()
+{
+	AEWSeatedCrowd::FClips Clips;
+	TArray<FString> Log;
+	AEWSeatedCrowd::Get(Clips, Log);
+	for (const FString& Line : Log)
+	{
+		UE_LOG(LogAEWAudience, Display, TEXT("%s"), *Line);
+	}
+	return Clips.Num();
 }
 
 int32 UAEWArenaTools::ClearGeneratedAudience()

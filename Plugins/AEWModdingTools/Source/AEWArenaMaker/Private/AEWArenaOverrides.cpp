@@ -2202,6 +2202,187 @@ bool UAEWArenaTools::UpdateEntranceSwaps(bool bReport)
 	return true;
 }
 
+namespace
+{
+	const TCHAR* EntranceLightsName = TEXT("BP_EntranceLights");
+	const FName LastEntranceVar(TEXT("LastEntranceTime"));
+	const FName HoldSecondsVar(TEXT("HoldSeconds"));
+	const FName EntranceLookVar(TEXT("bEntranceLook"));
+
+	UEdGraphPin* OvShowTagged(UEdGraph* G, UEdGraphPin* Exec, const TCHAR* Tag, UEdGraphPin* Visible, int32 X, int32 Y)
+	{
+		UK2Node_CallFunction* GetTagged = OvCall(G, UGameplayStatics::StaticClass(), GET_FUNCTION_NAME_CHECKED(UGameplayStatics, GetAllActorsWithTag), X, Y);
+		UK2Node_MacroInstance* Loop = NewObject<UK2Node_MacroInstance>(G);
+		Loop->SetMacroGraph(OvForEachMacro());
+		OvPlace(G, Loop, X + 300, Y);
+		UK2Node_CallFunction* Root = OvCall(G, AActor::StaticClass(), TEXT("K2_GetRootComponent"), X + 600, Y + 150);
+		UK2Node_CallFunction* Show = OvCall(G, USceneComponent::StaticClass(), TEXT("SetVisibility"), X + 850, Y);
+		if (!GetTagged || !Loop->GetMacroGraph() || !Root || !Show)
+		{
+			return nullptr;
+		}
+		OvSetValue(OvPin(GetTagged, TEXT("Tag"), EGPD_Input), Tag);
+		OvSetValue(OvPin(Show, TEXT("bPropagateToChildren"), EGPD_Input), TEXT("false"));
+		OvLink(Exec, OvExec(GetTagged));
+		OvLink(OvThen(GetTagged), OvPin(Loop, TEXT("Exec"), EGPD_Input));
+		OvLink(OvPin(GetTagged, TEXT("OutActors"), EGPD_Output), OvPin(Loop, TEXT("Array"), EGPD_Input));
+		OvLink(OvLoopBody(Loop), OvExec(Show));
+		OvLink(OvPin(Loop, TEXT("Array Element"), EGPD_Output), OvTarget(Root));
+		OvLink(OvOut(Root), OvTarget(Show));
+		OvLink(Visible, OvPin(Show, TEXT("bNewVisibility"), EGPD_Input));
+		return OvPin(Loop, TEXT("Completed"), EGPD_Output);
+	}
+}
+
+UBlueprint* UAEWArenaTools::EnsureEntranceLightsBlueprint(const FString& ArenaFolder, bool bRebuild)
+{
+	UClass* SequenceActorClass = FindObject<UClass>(nullptr, TEXT("/Script/LevelSequence.LevelSequenceActor"));
+	UClass* PlayerClass = FindObject<UClass>(nullptr, TEXT("/Script/MovieScene.MovieSceneSequencePlayer"));
+	if (!SequenceActorClass || !PlayerClass)
+	{
+		UE_LOG(LogAEWArenaOverrides, Error, TEXT("LevelSequenceActor or MovieSceneSequencePlayer not found."));
+		return nullptr;
+	}
+	bool bNew = false;
+	UBlueprint* BP = OvNewActorBlueprint(ArenaFolder, EntranceLightsName, bRebuild, bNew);
+	if (!BP || (!bNew && !bRebuild))
+	{
+		return BP;
+	}
+	if (bNew)
+	{
+		USCS_Node* Root = OvAddComponent(BP, USceneComponent::StaticClass(), TEXT("Root"), nullptr);
+		OvAddComponent(BP, UBillboardComponent::StaticClass(), TEXT("Icon"), Root);
+	}
+	FEdGraphPinType FloatType;
+	FloatType.PinCategory = UEdGraphSchema_K2::PC_Float;
+	FEdGraphPinType BoolType;
+	BoolType.PinCategory = UEdGraphSchema_K2::PC_Boolean;
+	if (FBlueprintEditorUtils::FindNewVariableIndex(BP, LastEntranceVar) == INDEX_NONE)
+	{
+		FBlueprintEditorUtils::AddMemberVariable(BP, LastEntranceVar, FloatType, TEXT("-1000.0"));
+	}
+	if (FBlueprintEditorUtils::FindNewVariableIndex(BP, EntranceLookVar) == INDEX_NONE)
+	{
+		FBlueprintEditorUtils::AddMemberVariable(BP, EntranceLookVar, BoolType, TEXT("false"));
+	}
+	if (FBlueprintEditorUtils::FindNewVariableIndex(BP, HoldSecondsVar) == INDEX_NONE)
+	{
+		FBlueprintEditorUtils::AddMemberVariable(BP, HoldSecondsVar, FloatType, TEXT("2.0"));
+		FBlueprintEditorUtils::SetBlueprintOnlyEditableFlag(BP, HoldSecondsVar, false);
+		FBlueprintEditorUtils::SetBlueprintVariableMetaData(BP, HoldSecondsVar, nullptr, TEXT("tooltip"),
+			TEXT("Seconds the entrance lights stay on after an entrance ends."));
+		FBlueprintEditorUtils::SetBlueprintVariableCategory(BP, HoldSecondsVar, nullptr, FText::FromString(TEXT("Arena Override")));
+	}
+
+	UEdGraph* G = FBlueprintEditorUtils::FindEventGraph(BP);
+	UK2Node_Event* Tick = NewObject<UK2Node_Event>(G);
+	Tick->EventReference.SetExternalMember(TEXT("ReceiveTick"), AActor::StaticClass());
+	Tick->bOverrideFunction = true;
+	OvPlace(G, Tick, 0, 0);
+	UK2Node_CallFunction* GetAll = OvCall(G, UGameplayStatics::StaticClass(), GET_FUNCTION_NAME_CHECKED(UGameplayStatics, GetAllActorsOfClass), 250, 0);
+	UK2Node_MacroInstance* Loop = NewObject<UK2Node_MacroInstance>(G);
+	Loop->SetMacroGraph(OvForEachMacro());
+	OvPlace(G, Loop, 550, 0);
+	UK2Node_VariableGet* SeqPath = OvGetMember(G, SequenceActorClass, TEXT("LevelSequence"), 550, 250);
+	UK2Node_CallFunction* Break = OvCall(G, UKismetSystemLibrary::StaticClass(), GET_FUNCTION_NAME_CHECKED(UKismetSystemLibrary, BreakSoftObjectPath), 800, 250);
+	UK2Node_CallFunction* InFolder = OvCall(G, UKismetStringLibrary::StaticClass(), GET_FUNCTION_NAME_CHECKED(UKismetStringLibrary, Contains), 1050, 200);
+	UK2Node_CallFunction* InName = OvCall(G, UKismetStringLibrary::StaticClass(), GET_FUNCTION_NAME_CHECKED(UKismetStringLibrary, Contains), 1050, 350);
+	UK2Node_CallFunction* Either = OvCall(G, UKismetMathLibrary::StaticClass(), GET_FUNCTION_NAME_CHECKED(UKismetMathLibrary, BooleanOR), 1300, 250);
+	UK2Node_IfThenElse* IsEntrance = OvBranch(G, 1300, 0);
+	UK2Node_VariableGet* SeqPlayer = OvGetMember(G, SequenceActorClass, TEXT("SequencePlayer"), 1500, 250);
+	UK2Node_CallFunction* Playing = OvCall(G, PlayerClass, TEXT("IsPlaying"), 1700, 250);
+	UK2Node_IfThenElse* IsPlaying = OvBranch(G, 1700, 0);
+	UK2Node_CallFunction* Now1 = OvCall(G, UKismetSystemLibrary::StaticClass(), GET_FUNCTION_NAME_CHECKED(UKismetSystemLibrary, GetGameTimeInSeconds), 1900, 150);
+	UK2Node_VariableSet* SetLast = OvSetSelfVar(G, LastEntranceVar, 2100, 0);
+	UK2Node_CallFunction* Now2 = OvCall(G, UKismetSystemLibrary::StaticClass(), GET_FUNCTION_NAME_CHECKED(UKismetSystemLibrary, GetGameTimeInSeconds), 250, 700);
+	UK2Node_VariableGet* LastGet = OvGetSelfVar(G, LastEntranceVar, 250, 800);
+	UK2Node_VariableGet* HoldGet = OvGetSelfVar(G, HoldSecondsVar, 450, 850);
+	UK2Node_CallFunction* Since = OvCall(G, UKismetMathLibrary::StaticClass(), GET_FUNCTION_NAME_CHECKED(UKismetMathLibrary, Subtract_FloatFloat), 500, 700);
+	UK2Node_CallFunction* Recent = OvCall(G, UKismetMathLibrary::StaticClass(), GET_FUNCTION_NAME_CHECKED(UKismetMathLibrary, Less_FloatFloat), 700, 700);
+	UK2Node_VariableGet* LookGet1 = OvGetSelfVar(G, EntranceLookVar, 700, 850);
+	UK2Node_CallFunction* Differs = OvCall(G, UKismetMathLibrary::StaticClass(), GET_FUNCTION_NAME_CHECKED(UKismetMathLibrary, NotEqual_BoolBool), 900, 700);
+	UK2Node_IfThenElse* Change = OvBranch(G, 900, 550);
+	UK2Node_VariableSet* SetLook = OvSetSelfVar(G, EntranceLookVar, 1150, 550);
+	UK2Node_VariableGet* LookGet2 = OvGetSelfVar(G, EntranceLookVar, 1350, 850);
+	UK2Node_CallFunction* NotLook = OvCall(G, UKismetMathLibrary::StaticClass(), GET_FUNCTION_NAME_CHECKED(UKismetMathLibrary, Not_PreBool), 1550, 850);
+	if (!GetAll || !Loop->GetMacroGraph() || !Break || !InFolder || !InName || !Either || !Playing || !Now1 || !Now2 || !Since || !Recent || !Differs || !NotLook)
+	{
+		return nullptr;
+	}
+	OvSetObject(OvPin(GetAll, TEXT("ActorClass"), EGPD_Input), SequenceActorClass);
+	OvSetValue(OvPin(InFolder, TEXT("Substring"), EGPD_Input), TEXT("/Entranse/"));
+	OvSetValue(OvPin(InName, TEXT("Substring"), EGPD_Input), TEXT("_Ent_"));
+
+	OvLink(OvThen(Tick), OvExec(GetAll));
+	OvLink(OvThen(GetAll), OvPin(Loop, TEXT("Exec"), EGPD_Input));
+	OvLink(OvPin(GetAll, TEXT("OutActors"), EGPD_Output), OvPin(Loop, TEXT("Array"), EGPD_Input));
+	UEdGraphPin* Element = OvPin(Loop, TEXT("Array Element"), EGPD_Output);
+	OvLink(OvLoopBody(Loop), OvExec(IsEntrance));
+	OvLink(Element, OvTarget(SeqPath));
+	OvLink(OvPin(SeqPath, TEXT("LevelSequence"), EGPD_Output), OvPin(Break, TEXT("InSoftObjectPath"), EGPD_Input));
+	OvLink(OvPin(Break, TEXT("PathString"), EGPD_Output), OvPin(InFolder, TEXT("SearchIn"), EGPD_Input));
+	OvLink(OvPin(Break, TEXT("PathString"), EGPD_Output), OvPin(InName, TEXT("SearchIn"), EGPD_Input));
+	OvLink(OvOut(InFolder), OvPin(Either, TEXT("A"), EGPD_Input));
+	OvLink(OvOut(InName), OvPin(Either, TEXT("B"), EGPD_Input));
+	OvLink(OvOut(Either), IsEntrance->GetConditionPin());
+	OvLink(IsEntrance->GetThenPin(), OvExec(IsPlaying));
+	OvLink(Element, OvTarget(SeqPlayer));
+	OvLink(OvPin(SeqPlayer, TEXT("SequencePlayer"), EGPD_Output), OvTarget(Playing));
+	OvLink(OvOut(Playing), IsPlaying->GetConditionPin());
+	OvLink(IsPlaying->GetThenPin(), OvExec(SetLast));
+	OvLink(OvOut(Now1), OvPin(SetLast, LastEntranceVar, EGPD_Input));
+
+	OvLink(OvPin(Loop, TEXT("Completed"), EGPD_Output), OvExec(Change));
+	OvLink(OvOut(Now2), OvPin(Since, TEXT("A"), EGPD_Input));
+	OvLink(OvPin(LastGet, LastEntranceVar, EGPD_Output), OvPin(Since, TEXT("B"), EGPD_Input));
+	OvLink(OvOut(Since), OvPin(Recent, TEXT("A"), EGPD_Input));
+	OvLink(OvPin(HoldGet, HoldSecondsVar, EGPD_Output), OvPin(Recent, TEXT("B"), EGPD_Input));
+	OvLink(OvOut(Recent), OvPin(Differs, TEXT("A"), EGPD_Input));
+	OvLink(OvPin(LookGet1, EntranceLookVar, EGPD_Output), OvPin(Differs, TEXT("B"), EGPD_Input));
+	OvLink(OvOut(Differs), Change->GetConditionPin());
+	OvLink(Change->GetThenPin(), OvExec(SetLook));
+	OvLink(OvOut(Recent), OvPin(SetLook, EntranceLookVar, EGPD_Input));
+	OvLink(OvPin(LookGet2, EntranceLookVar, EGPD_Output), OvPin(NotLook, TEXT("A"), EGPD_Input));
+	UEdGraphPin* AfterMatch = OvShowTagged(G, OvThen(SetLook), TEXT("AEWMatchLook"), OvOut(NotLook), 1700, 550);
+	if (!AfterMatch || !OvShowTagged(G, AfterMatch, TEXT("AEWEntranceLook"), OvPin(LookGet2, EntranceLookVar, EGPD_Output), 2900, 550))
+	{
+		return nullptr;
+	}
+	return OvFinishBlueprint(BP) ? BP : nullptr;
+}
+
+bool UAEWArenaTools::AddEntranceLights()
+{
+	UWorld* World = OvEditorWorld();
+	UBlueprint* BP = World ? EnsureEntranceLightsBlueprint(OvArenaFolderOf(World), true) : nullptr;
+	UClass* LightsClass = BP ? BP->GeneratedClass.Get() : nullptr;
+	if (!LightsClass)
+	{
+		UE_LOG(LogAEWArenaOverrides, Error, TEXT("could not create %s"), EntranceLightsName);
+		return false;
+	}
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (It->GetClass() == LightsClass)
+		{
+			return true;
+		}
+	}
+	World->PersistentLevel->Modify();
+	FActorSpawnParameters Params;
+	Params.OverrideLevel = World->PersistentLevel;
+	AActor* Lights = World->SpawnActor<AActor>(LightsClass, FTransform(FVector(0.f, 0.f, 600.f)), Params);
+	if (!Lights)
+	{
+		return false;
+	}
+	Lights->SetActorLabel(TEXT("EntranceLights"));
+	Lights->SetFolderPath(TEXT("ArenaOverrides/Entrances"));
+	World->PersistentLevel->MarkPackageDirty();
+	return true;
+}
+
 bool UAEWArenaTools::AddEntranceOverride()
 {
 	UWorld* World = OvEditorWorld();

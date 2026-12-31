@@ -39,7 +39,9 @@ private:
 	void EditMap(const FString& Map);
 	void SaveArena();
 	void OpenMap();
+	void DeleteArena();
 	bool IsEditing() const { return !EditedMap.IsEmpty(); }
+	TSharedRef<SWidget> MakePicture(FString* Target);
 	void AddLog(const FString& Line);
 	bool IdProblem() const;
 	FString MapName() const;
@@ -57,6 +59,9 @@ private:
 	FString EditedMap;
 	FString Name = TEXT("MyArena");
 	FString DisplayName;
+	FString Thumbnail;
+	FString Background;
+	TSharedPtr<class FAssetThumbnailPool> PicturePool;
 	FString ParentFolder;
 	int32 ArenaId = 0;
 	int32 ChunkId = 0;

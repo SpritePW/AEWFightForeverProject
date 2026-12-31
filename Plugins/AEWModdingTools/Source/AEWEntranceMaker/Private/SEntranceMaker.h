@@ -5,6 +5,7 @@
 #include "EntranceMakerCore.h"
 
 class FAssetThumbnailPool;
+class SEntrancePreview;
 struct FAssetData;
 
 class SEntranceMaker : public SCompoundWidget
@@ -26,6 +27,21 @@ private:
 	void EditRow(FName Row);
 	void RefreshList();
 	void DoMake();
+	void DeleteEntrance();
+	void ShowAssets(FName Row, bool bReadCameras);
+	void ShowModel();
+	void CutHere();
+	void RemoveShot();
+	void GoTo(bool bEnd);
+	void UseView(bool bEnd);
+	void NewCameras();
+	void OpenSequence();
+	FEntranceShot* CurrentShot();
+	TSharedRef<SWidget> MakeCameras();
+	TSharedRef<SWidget> MakeShotNumber(TFunction<float*(FEntranceShot&)> Field, float Lowest, float Highest, int32 Side);
+	TSharedRef<SWidget> MakeShotVector(FEntranceView FEntranceShot::* View, FVector FEntranceView::* Field, int32 Side);
+	TSharedRef<SWidget> MakeShotCheck(bool FEntranceShot::* Field);
+	FText GetShotText() const;
 	void AddLog(const FString& Line);
 	void OnSettingsChanged(UObject* Settings, FPropertyChangedEvent& Event);
 	FText GetStatusText() const;
@@ -37,4 +53,5 @@ private:
 	TSharedPtr<FAssetThumbnailPool> ThumbnailPool;
 	FString LogText;
 	TSharedPtr<class SMadeList> List;
+	TSharedPtr<SEntrancePreview> Preview;
 };

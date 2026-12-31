@@ -48,6 +48,9 @@ private:
 	FText GetItemsNote() const;
 	bool LacksRings() const;
 	void MakeRings(bool bRebuild);
+	void ResetRings();
+	TSharedRef<SWidget> MakeTemplateMenu();
+	void UseTemplateRing(const FString& Map, const FText& Name);
 	FText GetStatusText() const;
 
 	TSharedRef<FRingLookFilter> Filter = MakeShared<FRingLookFilter>();

@@ -1,5 +1,6 @@
 #include "SEditPartMaker.h"
 #include "EditPartMakerSettings.h"
+#include "SkinHairMatch.h"
 #include "OldModImporter.h"
 #include "NewModelImporter.h"
 
@@ -10,6 +11,7 @@
 #include "Engine/DataTable.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/Texture2D.h"
+#include "FileHelpers.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Misc/MessageDialog.h"
 #include "Misc/PackageName.h"
@@ -59,6 +61,9 @@ void SEditPartMaker::Construct(const FArguments& InArgs)
 	Window.Actions = {
 		AEWToolUI::MakeOrSaveButton(LOCTEXT("MakePartButton", "Make part"), [this]() { return IsEditing(); },
 			[this]() { return Tables.IsUsable() && Request.Mesh.IsValid() && (!IsEditing() || !Request.SameAs(Saved)); }, [this]() { DoMake(); }),
+		AEWToolUI::MakeButton(LOCTEXT("MatchLook", "Match game look"),
+			LOCTEXT("MatchLookTip", "Set skin and hair shine of the selected parts to what the game's wrestlers have. Replaces your own RoughnessMin, RoughnessMax and Tint_Color."),
+			[this]() { MatchSelected(); }, TAttribute<bool>::Create([this]() { return Tables.IsUsable() && List->GetSelected().Num() > 0; })),
 		AEWToolUI::MakeDangerButton(LOCTEXT("DeletePart", "Delete..."), LOCTEXT("DeletePartTip", "Delete the selected parts with their rows, unlocks and assets."),
 			[this]() { DeleteSelected(); }, TAttribute<bool>::Create([this]() { return Tables.IsUsable() && List->GetSelected().Num() > 0; })) };
 	Window.Maintenance = {
@@ -449,6 +454,34 @@ void SEditPartMaker::DeleteSelected()
 		Request.bOverwrite = IsEditing();
 	}
 	RefreshPartList();
+}
+
+void SEditPartMaker::MatchSelected()
+{
+	AddLog(TEXT("---- match game look"));
+	const TArray<FString> Rows = List->GetSelected();
+	FScopedSlowTask Progress(Rows.Num(), LOCTEXT("MatchingLook", "Matching skin and hair..."));
+	Progress.MakeDialog();
+	TArray<UPackage*> Packages;
+	TArray<FString> Lines;
+	for (const FString& Row : Rows)
+	{
+		Progress.EnterProgressFrame(1.f, FText::FromString(Row));
+		FPartRequest Part;
+		TArray<FString> PartLines;
+		if (!EditPartMaker::ReadPart(Tables, FName(*Row), Part, PartLines) || !Part.Mesh.IsValid())
+		{
+			Lines.Add(FString::Printf(TEXT("ERROR: the model of %s wasn't found."), *Row));
+			continue;
+		}
+		SkinHairMatch::Match(Part.Mesh.Get(), Packages, Lines);
+	}
+	if (Packages.Num() > 0)
+	{
+		FEditorFileUtils::PromptForCheckoutAndSave(Packages, false, false);
+		Lines.Add(TEXT("Saved. Package the mod to see it in the game."));
+	}
+	for (const FString& Line : Lines) AddLog(Line);
 }
 
 void SEditPartMaker::ShowRequest()

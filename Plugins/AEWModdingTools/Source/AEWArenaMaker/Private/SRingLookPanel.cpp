@@ -322,6 +322,19 @@ void SRingLookPanel::Construct(const FArguments& InArgs)
 				SNew(SComboButton)
 				.ContentPadding(FMargin(4.f, 2.f))
 				.VAlign(VAlign_Center)
+				.Visibility_Lambda([this]() { return bArenaHasRing ? EVisibility::Visible : EVisibility::Collapsed; })
+				.ToolTipText(LOCTEXT("TemplateRingTip", "Give this arena the ring of one of the templates."))
+				.OnGetMenuContent(this, &SRingLookPanel::MakeTemplateMenu)
+				.ButtonContent()
+				[
+					SNew(STextBlock).Text(LOCTEXT("TemplateRing", "Use a template's ring"))
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 4, 0)
+			[
+				SNew(SComboButton)
+				.ContentPadding(FMargin(4.f, 2.f))
+				.VAlign(VAlign_Center)
 				.Visibility_Lambda([this]() { return bCanUseElsewhere ? EVisibility::Visible : EVisibility::Collapsed; })
 				.ToolTipText(LOCTEXT("ElsewhereTip", "Copy these ring looks to the game's own arenas."))
 				.OnGetMenuContent(this, &SRingLookPanel::MakeArenaMenu)
@@ -336,8 +349,18 @@ void SRingLookPanel::Construct(const FArguments& InArgs)
 				.Visibility_Lambda([this]() { return Shapes.Num() > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
 				[
 					AEWToolUI::MakeButton(LOCTEXT("Rebuild", "Rebuild rings..."),
-						LOCTEXT("RebuildTip", "Make every shape again from the 4-sided ring."),
+						LOCTEXT("RebuildTip", "Make every shape again from the 4-sided ring. Your textures, models and colours stay."),
 						[this]() { MakeRings(true); })
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 0, 0, 0)
+			[
+				SNew(SBox)
+				.Visibility_Lambda([this]() { return Shapes.Num() > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+				[
+					AEWToolUI::MakeDangerButton(LOCTEXT("Reset", "Reset to default..."),
+						LOCTEXT("ResetTip", "Take off everything you picked for this arena's ring and go back to its default look, on every shape."),
+						[this]() { ResetRings(); })
 				]
 			]
 		]
@@ -412,6 +435,36 @@ TSharedRef<SWidget> SRingLookPanel::MakeTickBox(const FText& Label, const FText&
 		[
 			SNew(STextBlock).Text(Label)
 		];
+}
+
+TSharedRef<SWidget> SRingLookPanel::MakeTemplateMenu()
+{
+	FMenuBuilder Menu(true, nullptr);
+	for (const FString& Map : UAEWArenaTools::RingTemplates())
+	{
+		FString Short = FPackageName::GetShortName(Map);
+		Short.RemoveFromEnd(TEXT("_Template"));
+		const FText Name = FText::FromString(Short.Replace(TEXT("_"), TEXT(" ")));
+		Menu.AddMenuEntry(Name, FText::FromString(Map), FSlateIcon(),
+			FUIAction(FExecuteAction::CreateLambda([this, Map, Name]() { UseTemplateRing(Map, Name); })));
+	}
+	return Menu.MakeWidget();
+}
+
+void SRingLookPanel::UseTemplateRing(const FString& Map, const FText& Name)
+{
+	const FText Title = LOCTEXT("TemplateRingTitle", "Use a template's ring");
+	const FText Question = FText::Format(LOCTEXT("TemplateRingAsk",
+		"Give this arena the ring of {0}?\n\nIts mat, aprons, ropes, posts, turnbuckle covers and steps replace the ones here, on every shape. Everything you picked in the Ring Editor for this arena is taken off, and changes made inside the ring Blueprints are not carried over.\n\nThis can't be undone."), Name);
+	if (FMessageDialog::Open(EAppMsgType::YesNo, EAppReturnType::No, Question, &Title) != EAppReturnType::Yes)
+	{
+		return;
+	}
+	if (!UAEWArenaTools::UseTemplateRing(Map))
+	{
+		FMessageDialog::Open(EAppMsgType::Ok, LOCTEXT("TemplateRingFailed", "The ring could not be changed. The Output Log says why."), &Title);
+	}
+	ShowCurrentLook();
 }
 
 TSharedRef<SWidget> SRingLookPanel::MakeArenaMenu()
@@ -636,18 +689,29 @@ bool SRingLookPanel::LacksRings() const
 
 void SRingLookPanel::MakeRings(bool bRebuild)
 {
-	bool bDefaultLook = false;
 	if (bRebuild)
 	{
-		const EAppReturnType::Type Answer = FMessageDialog::Open(EAppMsgType::YesNoCancel, LOCTEXT("RebuildAsk",
-			"Make all of this arena's rings again from the 4-sided one. Keep the textures, models and colours you picked?\n\nYes = keep them\nNo = back to the arena's default look, on every shape\n\nChanges made inside the ring Blueprints are not carried over; the old Blueprints stay in the RingType folder."));
-		if (Answer != EAppReturnType::Yes && Answer != EAppReturnType::No)
+		const EAppReturnType::Type Answer = FMessageDialog::Open(EAppMsgType::OkCancel, LOCTEXT("RebuildAsk",
+			"Make all of this arena's rings again from the 4-sided one? The textures, models and colours you picked stay.\n\nChanges made inside the ring Blueprints are not carried over; the old Blueprints stay in the RingType folder."));
+		if (Answer != EAppReturnType::Ok)
 		{
 			return;
 		}
-		bDefaultLook = Answer == EAppReturnType::No;
 	}
-	UAEWArenaTools::MakeArenaRings(bRebuild, bDefaultLook);
+	UAEWArenaTools::MakeArenaRings(bRebuild, false);
+	ShowCurrentLook();
+}
+
+void SRingLookPanel::ResetRings()
+{
+	const FText Title = LOCTEXT("ResetTitle", "Reset the ring to default");
+	const EAppReturnType::Type Answer = FMessageDialog::Open(EAppMsgType::YesNo, EAppReturnType::No, LOCTEXT("ResetAsk",
+		"Put this arena's ring back to its default look?\n\nEvery texture, model, colour and Create an Arena item you picked is taken off, on every shape. Changes made inside the ring Blueprints are not carried over; the old Blueprints stay in the RingType folder.\n\nThis can't be undone."), &Title);
+	if (Answer != EAppReturnType::Yes)
+	{
+		return;
+	}
+	UAEWArenaTools::MakeArenaRings(true, true);
 	ShowCurrentLook();
 }
 

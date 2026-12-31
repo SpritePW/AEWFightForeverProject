@@ -1,5 +1,6 @@
 #include "EntranceMakerCore.h"
 #include "EntranceMakerSettings.h"
+#include "AEWDelete.h"
 #include "AEWTableUtils.h"
 #include "AEWPackaging.h"
 #include "AEWOwnership.h"
@@ -15,6 +16,7 @@
 #include "Engine/DataTable.h"
 #include "Factories/AnimMontageFactory.h"
 #include "Factories/FbxAnimSequenceImportData.h"
+#include "Factories/FbxFactory.h"
 #include "Factories/FbxImportUI.h"
 #include "FileHelpers.h"
 #include "IAssetTools.h"
@@ -30,6 +32,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "Tracks/MovieSceneEventTrack.h"
 #include "UObject/Package.h"
+#include "UObject/StrongObjectPtr.h"
 #include <initializer_list>
 
 DEFINE_LOG_CATEGORY(LogAEWEntranceMaker);
@@ -146,6 +149,71 @@ namespace
 			}
 		}
 		return nullptr;
+	}
+
+	bool HasTemplate(const FEntranceRequest& R)
+	{
+		return !R.TemplateSequence.IsEmpty() && R.TemplateSequence != TEXT("None");
+	}
+
+	UAnimSequence* ImportFbx(const FString& File, const FString& Folder, const FString& Name, USkeleton* Skeleton, TArray<FString>& Log)
+	{
+		UPackage* SkeletonPackage = Skeleton->GetOutermost();
+		const bool bWasDirty = SkeletonPackage->IsDirty();
+
+		TStrongObjectPtr<UFbxFactory> Factory(NewObject<UFbxFactory>());
+		TStrongObjectPtr<UFbxImportUI> Options(NewObject<UFbxImportUI>());
+		Options->bAutomatedImportShouldDetectType = false;
+		Options->MeshTypeToImport = FBXIT_Animation;
+		Options->OriginalImportType = FBXIT_Animation;
+		Options->bImportAsSkeletal = true;
+		Options->bImportMesh = false;
+		Options->bImportAnimations = true;
+		Options->bImportMaterials = false;
+		Options->bImportTextures = false;
+		Options->bCreatePhysicsAsset = false;
+		Options->Skeleton = Skeleton;
+		UFbxAnimSequenceImportData* Animation = Options->AnimSequenceImportData;
+		Animation->AnimationLength = FBXALIT_ExportedTime;
+		Animation->bUseDefaultSampleRate = false;
+		Animation->CustomSampleRate = 0;
+		Animation->bImportBoneTracks = true;
+		Animation->bImportCustomAttribute = false;
+		Animation->bRemoveRedundantKeys = false;
+		Animation->bPreserveLocalTransform = false;
+
+		TStrongObjectPtr<UAssetImportTask> Task(NewObject<UAssetImportTask>());
+		Task->Filename = File;
+		Task->DestinationPath = Folder;
+		Task->DestinationName = Name;
+		Task->bAutomated = true;
+		Task->bReplaceExisting = true;
+		Task->bSave = false;
+		Task->Factory = Factory.Get();
+		Task->Options = Options.Get();
+		FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools").Get().ImportAssetTasks({ Task.Get() });
+
+		UAnimSequence* Anim = nullptr;
+		for (const FString& Path : Task->ImportedObjectPaths)
+		{
+			Anim = Anim ? Anim : Cast<UAnimSequence>(StaticFindObject(UObject::StaticClass(), nullptr, *Path));
+		}
+		SkeletonPackage->SetDirtyFlag(bWasDirty);
+		if (!Anim)
+		{
+			Log.Add(FString::Printf(TEXT("ERROR: no animation for this skeleton in %s; see the Output Log."), *FPaths::GetCleanFilename(File)));
+			return nullptr;
+		}
+		if (Anim->GetName() != Name)
+		{
+			Log.Add(FString::Printf(TEXT("warning: the animation was imported as %s."), *Anim->GetName()));
+		}
+		Anim->bEnableRootMotion = false;
+		Anim->bForceRootLock = false;
+		Anim->RootMotionRootLock = ERootMotionRootLock::RefPose;
+		Anim->PostEditChange();
+		Anim->MarkPackageDirty();
+		return Anim;
 	}
 
 	FFrameNumber LowerOf(const TRange<FFrameNumber>& Range)
@@ -354,8 +422,8 @@ void EntranceMaker::Validate(const FEntranceMakerTables& Tables, const FEntrance
 	const FString Folder = FolderFor(R);
 	const FString SequencePackage = Folder / (TEXT("LS_") + AssetBase(R));
 	const bool bSequenceExists = FPackageName::DoesPackageExist(SequencePackage);
-	if (!bSequenceExists && !Cast<ULevelSequence>(FSoftObjectPath(R.TemplateSequence).TryLoad()))
-		Errors.Add(TEXT("Pick a template Level Sequence."));
+	if (!bSequenceExists && HasTemplate(R) && !Cast<ULevelSequence>(FSoftObjectPath(R.TemplateSequence).TryLoad()))
+		Errors.Add(TEXT("The template sequence under Advanced isn't in the project. Clear it to get new cameras and fades."));
 
 	const FName Row(*FString::FromInt(R.EntranceID));
 	if (R.EntranceID <= 0)
@@ -372,7 +440,7 @@ void EntranceMaker::Validate(const FEntranceMakerTables& Tables, const FEntrance
 	if (bVanilla)
 		Errors.Add(FString::Printf(TEXT("Entrance %d is a vanilla entrance; pick another ID."), R.EntranceID));
 	else if (bInNew && !R.bOverwrite)
-		Errors.Add(FString::Printf(TEXT("Entrance %d already exists in %s. Tick 'Update existing' to replace it."), R.EntranceID, *Tables.Entrance->GetName()));
+		Errors.Add(FString::Printf(TEXT("Entrance %d already exists. Click it in the list to change it, or press Next free under Advanced."), R.EntranceID));
 	if (R.EntranceID < S->FirstEntranceID || R.EntranceID > S->LastEntranceID)
 		Warnings.Add(FString::Printf(TEXT("Entrance ID %d is outside the mod range %d-%d."), R.EntranceID, S->FirstEntranceID, S->LastEntranceID));
 
@@ -415,7 +483,7 @@ void EntranceMaker::Validate(const FEntranceMakerTables& Tables, const FEntrance
 	if (!FindUnlockTemplate(Tables, TemplateRow))
 		Warnings.Add(TEXT("No EntranceMotion unlock row found to copy; the unlock row starts from defaults."));
 	if (bSequenceExists)
-		Warnings.Add(FString::Printf(TEXT("%s exists; it is kept and only refitted to the new length."), *SequencePackage));
+		Warnings.Add(FString::Printf(TEXT("%s exists; it is kept and fitted to the new animation."), *SequencePackage));
 }
 
 FName EntranceMaker::FindEntrance(const FEntranceMakerTables& Tables, FName Package)
@@ -481,6 +549,24 @@ TArray<FName> EntranceMaker::MadeEntrances(const FEntranceMakerTables& Tables)
 	return Tables.IsUsable() ? Tables.Entrance->GetRowNames().FilterByPredicate([](FName Row) { int64 Id = 0; return RowNameAsInt(Row, Id); }) : TArray<FName>();
 }
 
+void EntranceMaker::LoadAssets(const FEntranceMakerTables& Tables, FName Row, UAnimSequence*& OutAnim, ULevelSequence*& OutSequence)
+{
+	OutAnim = nullptr;
+	OutSequence = nullptr;
+	const uint8* Data = Tables.IsUsable() ? Tables.Entrance->FindRowUnchecked(Row) : nullptr;
+	if (!Data)
+	{
+		return;
+	}
+	const UScriptStruct* Struct = Tables.Entrance->GetRowStruct();
+	OutSequence = LoadObject<ULevelSequence>(nullptr, *AEWTables::GetPath(Struct, Data, TEXT("LevelSequence")), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	const UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr, *AEWTables::GetPath(Struct, Data, TEXT("MontagePathSingle")), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (Montage && Montage->SlotAnimTracks.Num() > 0 && Montage->SlotAnimTracks[0].AnimTrack.AnimSegments.Num() > 0)
+	{
+		OutAnim = Cast<UAnimSequence>(Montage->SlotAnimTracks[0].AnimTrack.AnimSegments[0].AnimReference);
+	}
+}
+
 bool EntranceMaker::SaveFields(const FEntranceMakerTables& Tables, const FEntranceRequest& R, TArray<FString>& Log)
 {
 	const FName Row(*FString::FromInt(R.EntranceID));
@@ -509,6 +595,9 @@ bool EntranceMaker::SaveFields(const FEntranceMakerTables& Tables, const FEntran
 		return false;
 	}
 	const FScopedTransaction Transaction(LOCTEXT("SaveEntrance", "Edit AEW Entrance"));
+	FVector OldLocation = FVector::ZeroVector;
+	ParseVector(GetAsText(Struct, Old, TEXT("Location")), OldLocation);
+	const bool bMoved = !OldLocation.Equals(R.Location, 0.5f);
 	AEWTables::ReplaceRow(Tables.Entrance, Row, Entrance);
 	TArray<UPackage*> Packages = { Tables.Entrance->GetOutermost() };
 	if (OldUnlock)
@@ -522,11 +611,90 @@ bool EntranceMaker::SaveFields(const FEntranceMakerTables& Tables, const FEntran
 	}
 	AEWTables::RefreshComposite(Tables.BaseEntrance);
 	AEWTables::RefreshComposite(Tables.BaseUnlock);
+	UAnimSequence* Anim = nullptr;
+	ULevelSequence* Sequence = nullptr;
+	LoadAssets(Tables, Row, Anim, Sequence);
+	if (EntranceCameras::Update(Sequence, Anim, R.Location, R.Yaw, R.Cameras, Log))
+	{
+		Packages.Add(Sequence->GetOutermost());
+	}
+	else if (bMoved && !R.Cameras.bKnown)
+	{
+		Log.Add(TEXT("warning: the wrestler moved but the cameras of the sequence did not. Press New cameras, or move them in Sequencer."));
+	}
 	if (Settings()->bSaveChangesAutomatically)
 	{
 		FEditorFileUtils::PromptForCheckoutAndSave(Packages, false, false);
 	}
 	Log.Add(FString::Printf(TEXT("saved entrance %d \"%s\" (Location %.0f, %.0f, %.0f, yaw %.0f)"), R.EntranceID, *R.DisplayName, R.Location.X, R.Location.Y, R.Location.Z, R.Yaw));
+	return true;
+}
+
+bool EntranceMaker::PlanDelete(const FEntranceMakerTables& Tables, FName Row, FAEWDeletePlan& Plan, TArray<FString>& Log)
+{
+	Plan = FAEWDeletePlan();
+	FEntranceRequest R;
+	if (!ReadEntrance(Tables, Row, R))
+	{
+		Log.Add(FString::Printf(TEXT("ERROR: entrance %s isn't in the table any more."), *Row.ToString()));
+		return false;
+	}
+	Plan.What = FString::Printf(TEXT("entrance %s, %s"), *Row.ToString(), *R.DisplayName);
+	Plan.Composites = { Tables.BaseEntrance, Tables.BaseUnlock };
+	Plan.AddRow(Tables.Entrance, Row);
+
+	const UScriptStruct* Struct = Tables.Entrance->GetRowStruct();
+	const FString Folder = FolderFor(R);
+	bool bGame = false;
+	bool bUnlockShared = false;
+	bool bFolderShared = false;
+	for (const UDataTable* Table : Sources({ Tables.BaseEntrance, Tables.Entrance }))
+	{
+		for (const TPair<FName, uint8*>& Pair : Table->GetRowMap())
+		{
+			if (Pair.Key == Row)
+			{
+				bGame |= Table != Tables.Entrance;
+				continue;
+			}
+			int64 Unlock = 0;
+			bUnlockShared |= GetInt(Table->GetRowStruct(), Pair.Value, TEXT("UnlockItemId"), Unlock) && Unlock == R.UnlockID;
+			for (const TCHAR* Field : { TEXT("LevelSequence"), TEXT("MontagePathSingle"), TEXT("MontagePathTag01"), TEXT("MontagePathTag02") })
+			{
+				bFolderShared |= AEWTables::GetPath(Table->GetRowStruct(), Pair.Value, Field).StartsWith(Folder + TEXT("/"));
+			}
+		}
+	}
+	if (bGame)
+	{
+		Plan.Notes.Add(TEXT("The game has an entrance with this ID and uses its own again. The assets stay."));
+	}
+	else
+	{
+		if (!bUnlockShared && R.UnlockID > 0)
+		{
+			Plan.AddRow(Tables.Unlock, AEWTables::UnlockRowName(R.UnlockID));
+		}
+		if (!bFolderShared && AEWTables::GetPath(Struct, Tables.Entrance->FindRowUnchecked(Row), TEXT("LevelSequence")).StartsWith(Folder + TEXT("/")))
+		{
+			Plan.Folder = Folder;
+			AEWDelete::AssetsIn(Folder, Plan.Packages);
+		}
+		else
+		{
+			Plan.Notes.Add(TEXT("Its assets aren't in a folder of its own, so they stay."));
+		}
+	}
+	if (Plan.Packages.Contains(Settings()->TemplateSequence.GetLongPackageName()))
+	{
+		Plan.Notes.Add(TEXT("WARNING: its sequence is the template for new entrances. You have to pick another one."));
+	}
+	if (AEWDelete::IsEssential(Plan))
+	{
+		Log.Add(FString::Printf(TEXT("ERROR: entrance %s is part of Essentials, so it isn't deleted."), *Row.ToString()));
+		return false;
+	}
+	Plan.UsedBy = AEWDelete::UsersOf(Plan.Packages, { Tables.Entrance, Tables.BaseEntrance });
 	return true;
 }
 
@@ -640,58 +808,11 @@ bool EntranceMaker::MakeEntrance(const FEntranceMakerTables& Tables, const FEntr
 	const FString MontageName = TEXT("AM_") + Base;
 	const FString SequenceName = TEXT("LS_") + Base;
 
-	UFbxImportUI* ImportUI = NewObject<UFbxImportUI>();
-	ImportUI->bAutomatedImportShouldDetectType = false;
-	ImportUI->MeshTypeToImport = FBXIT_Animation;
-	ImportUI->OriginalImportType = FBXIT_SkeletalMesh;
-	ImportUI->bImportAsSkeletal = true;
-	ImportUI->bImportMesh = false;
-	ImportUI->bImportAnimations = true;
-	ImportUI->bImportMaterials = false;
-	ImportUI->bImportTextures = false;
-	ImportUI->bCreatePhysicsAsset = false;
-	ImportUI->Skeleton = Skeleton;
-	ImportUI->AnimSequenceImportData->AnimationLength = FBXALIT_ExportedTime;
-	ImportUI->AnimSequenceImportData->bImportBoneTracks = true;
-	ImportUI->AnimSequenceImportData->bRemoveRedundantKeys = false;
-
-	UAssetImportTask* Task = NewObject<UAssetImportTask>();
-	Task->Filename = R.FbxFile;
-	Task->DestinationPath = FbxFolder;
-	Task->DestinationName = AnimName;
-	Task->bAutomated = true;
-	Task->bReplaceExisting = true;
-	Task->bSave = false;
-	Task->Options = ImportUI;
-	AssetTools.ImportAssetTasks({ Task });
-
-	UAnimSequence* Anim = nullptr;
-	for (const FString& Path : Task->ImportedObjectPaths)
-	{
-		if (UAnimSequence* Found = LoadObject<UAnimSequence>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet))
-		{
-			Anim = Found;
-			break;
-		}
-	}
+	UAnimSequence* Anim = ImportFbx(R.FbxFile, FbxFolder, AnimName, Skeleton, Log);
 	if (!Anim)
 	{
-		Anim = LoadObject<UAnimSequence>(nullptr, *ObjectPath(FbxFolder / AnimName), nullptr, LOAD_NoWarn | LOAD_Quiet);
-	}
-	if (!Anim)
-	{
-		Log.Add(TEXT("ERROR: the FBX import made no animation. Check the Output Log (FBX import) for the reason."));
 		return false;
 	}
-	if (Anim->GetName() != AnimName)
-	{
-		Log.Add(FString::Printf(TEXT("warning: the animation was imported as %s."), *Anim->GetName()));
-	}
-	Anim->Modify();
-	Anim->bEnableRootMotion = false;
-	Anim->bForceRootLock = false;
-	Anim->RootMotionRootLock = ERootMotionRootLock::RefPose;
-	Anim->MarkPackageDirty();
 	const float Seconds = Anim->SequenceLength;
 	Log.Add(FString::Printf(TEXT("imported %s (%.2f s), Enable Root Motion off"), *Anim->GetPathName(), Seconds));
 
@@ -740,7 +861,15 @@ bool EntranceMaker::MakeEntrance(const FEntranceMakerTables& Tables, const FEntr
 		*Montage->SlotAnimTracks[0].SlotName.ToString(), Seconds));
 
 	ULevelSequence* Sequence = LoadObject<ULevelSequence>(nullptr, *ObjectPath(Folder / SequenceName), nullptr, LOAD_NoWarn | LOAD_Quiet);
-	if (!Sequence)
+	if (!Sequence && !HasTemplate(R))
+	{
+		Sequence = EntranceCameras::Build(Folder, SequenceName, Anim, R.Location, R.Yaw, R.Cameras, Log);
+		if (!Sequence)
+		{
+			return false;
+		}
+	}
+	else if (!Sequence)
 	{
 		ULevelSequence* Template = Cast<ULevelSequence>(FSoftObjectPath(R.TemplateSequence).TryLoad());
 		Sequence = Template ? Cast<ULevelSequence>(AssetTools.DuplicateAsset(SequenceName, Folder, Template)) : nullptr;
@@ -750,8 +879,16 @@ bool EntranceMaker::MakeEntrance(const FEntranceMakerTables& Tables, const FEntr
 			return false;
 		}
 		Log.Add(FString::Printf(TEXT("copied %s -> %s"), *Template->GetName(), *Sequence->GetPathName()));
+		FitSequence(Sequence, Seconds, S->bStretchTemplate, S->FadeOutSeconds, Log);
 	}
-	FitSequence(Sequence, Seconds, S->bStretchTemplate, S->FadeOutSeconds, Log);
+	else if (R.Cameras.bKnown)
+	{
+		EntranceCameras::Update(Sequence, Anim, R.Location, R.Yaw, R.Cameras, Log);
+	}
+	else
+	{
+		FitSequence(Sequence, Seconds, S->bStretchTemplate, S->FadeOutSeconds, Log);
+	}
 
 	FString Err;
 	TArray<FString> RowErrors;

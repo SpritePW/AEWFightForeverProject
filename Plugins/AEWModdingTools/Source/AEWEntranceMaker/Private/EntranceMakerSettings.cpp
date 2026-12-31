@@ -3,6 +3,7 @@
 UEntranceMakerSettings::UEntranceMakerSettings()
 {
 	Skeleton = FSoftObjectPath(TEXT("/Game/GameData/Resources/Models/WrestlerData/Elite_Roster_Base_Male/SKEL_Elite_Roster_Base_Male.SKEL_Elite_Roster_Base_Male"));
+	PreviewModel = FSoftObjectPath(TEXT("/Game/GameData/Resources/Models/WrestlerData/Elite_Roster_Base_Male/SK_Elite_Roster_Base_Male.SK_Elite_Roster_Base_Male"));
 	EntranceFolder.Path = TEXT("/Game/GameData/Resources/Animations/Cutsene/Entranse");
 	EntranceTable = FSoftObjectPath(TEXT("/Game/GameData/Assets/DataTable/Cutscene/New/DT_ELEntranceCutsceneAnimationData_New.DT_ELEntranceCutsceneAnimationData_New"));
 	BaseEntranceTable = FSoftObjectPath(TEXT("/Game/GameData/Assets/DataTable/Cutscene/DT_ELEntranceCutsceneAnimationData.DT_ELEntranceCutsceneAnimationData"));

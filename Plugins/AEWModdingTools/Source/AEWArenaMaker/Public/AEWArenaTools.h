@@ -7,12 +7,25 @@
 class ULevelStreaming;
 class UBlueprint;
 class UTexture;
+class UWorld;
 
 struct FAEWArenaListEntry
 {
 	FString Id;
 	FString LevelName;
 	bool bSelectable = false;
+};
+
+struct FAEWArenaDeletePlan
+{
+	int32 ArenaId = -1;
+	FString Map;
+	FString DisplayName;
+	FString Folder;
+	bool bWholeFolder = false;
+	TArray<FString> Packages;
+	TArray<FString> RingArenas;
+	TArray<FString> UsedBy;
 };
 
 enum class EAEWRingItemKind : uint8
@@ -52,6 +65,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
 	static bool SetArenaDisplayName(const FString& Level, const FString& DisplayName);
 
+	static bool ReadArenaPictures(const FString& Level, FString& OutThumbnail, FString& OutBackground);
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static bool SetArenaPictures(const FString& Level, const FString& Thumbnail, const FString& Background);
+
 	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
 	static FString MakeArenaMapName(int32 ArenaId, const FString& Name);
 
@@ -79,6 +97,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
 	static bool UnregisterArena(int32 ArenaId, bool bRenumber = true);
 
+	static bool PlanDeleteArena(const FString& Level, FAEWArenaDeletePlan& OutPlan);
+	static bool DeleteArena(const FAEWArenaDeletePlan& Plan);
+
 	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
 	static int32 AddStartMarkers();
 
@@ -90,6 +111,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
 	static bool AddEntranceOverride();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static bool AddEntranceLights();
 
 	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
 	static int32 AddWeaponPointMarkers();
@@ -132,6 +156,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
 	static int32 ClearGeneratedAudience();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static int32 MakeSeatedCrowd();
 
 	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
 	static int32 ConvertExistingArenas();
@@ -195,7 +222,13 @@ public:
 	static void OpenRingBlueprint();
 	static void OpenRingLook();
 	static bool ArenaHasRing();
-	static int32 MakeArenaRings(bool bRebuild, bool bDefaultLook = false);
+	static int32 MakeArenaRings(bool bRebuild, bool bDefaultLook = false, const TMap<FName, UClass*>* NewParts = nullptr);
+	static bool ReadRingParts(UWorld* World, TMap<FName, UClass*>& OutParts);
+	static TArray<FString> RingTemplates();
+
+	UFUNCTION(BlueprintCallable, Category = "AEW|Arena")
+	static bool UseTemplateRing(const FString& TemplateMap);
+
 	static bool IsArenaNoRing();
 	static void SetArenaNoRing(bool bNoRing);
 	static bool IsOctagonPreviewed();
@@ -207,6 +240,7 @@ public:
 	static UBlueprint* EnsureStartMarkerBlueprint(const FString& ArenaFolder, bool bRebuild = false);
 	static UBlueprint* EnsureCameraOverrideBlueprint(const FString& ArenaFolder, bool bRebuild, class UDataTable* Table);
 	static UBlueprint* EnsureEntranceOverrideBlueprint(const FString& ArenaFolder, bool bRebuild = false);
+	static UBlueprint* EnsureEntranceLightsBlueprint(const FString& ArenaFolder, bool bRebuild = false);
 	static UBlueprint* EnsureWeaponMarkerBlueprint(const FString& ArenaFolder, bool bRebuild = false);
 
 	static UBlueprint* EnsureBarricadeGuardBlueprint(const FString& ArenaFolder, UClass* PieceClass, bool bRebuild = false);

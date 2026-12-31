@@ -6,6 +6,7 @@
 #include "AnimImporterCore.h"
 
 class FAssetThumbnailPool;
+class SMovePreview;
 class SComboButton;
 struct FAssetData;
 template <typename OptionType> class SComboBox;
@@ -30,7 +31,11 @@ private:
 	void StartNew();
 	void SaveEdit();
 	void MakeNew();
+	void DeleteEdited();
 	void RefreshList();
+	void ShowPreview();
+	void SoundHere();
+	void OnSettingsChanged(UObject* Settings, struct FPropertyChangedEvent& Event);
 	void SuggestIds(bool bMove = true, bool bUnlock = true);
 	TArray<FString> AskForFiles(bool bSeveral) const;
 	void AddFiles();
@@ -68,6 +73,7 @@ private:
 	FAnimEdit Edit;
 	TArray<FString> Files;
 	TSharedPtr<class SMadeList> List;
+	TSharedPtr<SMovePreview> Preview;
 	FAnimImportRequest Request;
 	TSharedPtr<FAssetThumbnailPool> ThumbnailPool;
 	FString LogText;

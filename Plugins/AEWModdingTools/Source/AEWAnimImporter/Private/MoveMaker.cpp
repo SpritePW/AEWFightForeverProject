@@ -1,6 +1,7 @@
 #include "MoveMaker.h"
 #include "AnimImporterCore.h"
 #include "AnimImporterSettings.h"
+#include "AEWDelete.h"
 #include "AEWOwnership.h"
 #include "AEWTableUtils.h"
 
@@ -1054,6 +1055,104 @@ bool MoveMaker::AddSound(UAnimSequence* Sequence, const FString& Sound, float Ti
 	Event.Notify = Notify;
 	Event.NotifyName = FName(*Notify->GetNotifyName());
 	return true;
+}
+
+static TArray<FString> MontagesIn(const FAnimTableFields& Fields, const UScriptStruct* Struct, const uint8* Row)
+{
+	TArray<FString> Names;
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(SyncFieldsA); ++Index)
+	{
+		Names.Add(SyncFieldsA[Index]);
+		Names.Add(SyncFieldsB[Index]);
+	}
+	for (const TCHAR* Field : Fields.Montages)
+	{
+		if (*Field)
+		{
+			Names.Add(Field);
+			Names.Add(TEXT("LS") + FString(Field));
+		}
+	}
+	TArray<FString> Out;
+	for (const FString& Name : Names)
+	{
+		const FString Path = PathInField(Struct, Row, Name);
+		if (!Path.IsEmpty())
+		{
+			Out.AddUnique(FPackageName::ObjectPathToPackageName(Path));
+		}
+	}
+	return Out;
+}
+
+TSet<FString> MoveMaker::MontagesOfOthers(int32 Id)
+{
+	const FName Own(*FString::FromInt(Id));
+	TSet<FString> Out;
+	for (const FAnimTableFields& Fields : AnimTables)
+	{
+		const UDataTable* Table = LoadTable(TEXT("Animation/New"), FString(Fields.Table) + TEXT("_New"));
+		if (!Table || !Table->GetRowStruct())
+		{
+			continue;
+		}
+		for (const TPair<FName, uint8*>& Pair : Table->GetRowMap())
+		{
+			if (Id <= 0 || Pair.Key != Own)
+			{
+				Out.Append(MontagesIn(Fields, Table->GetRowStruct(), Pair.Value));
+			}
+		}
+	}
+	return Out;
+}
+
+void MoveMaker::PlanRows(int32 Id, const FString& SetFolder, FAEWDeletePlan& Plan)
+{
+	const FName Row(*FString::FromInt(Id));
+	UDataTable* Moves = LoadTable(TEXT("Moves"), TEXT("DT_MovesSituation"));
+	UDataTable* MovesNew = LoadTable(TEXT("Moves/New"), TEXT("DT_MovesSituation_New"));
+	UDataTable* Damage = LoadTable(TEXT("AOn/New"), TEXT("DT_AOnTable_New"));
+	Plan.Composites = { Moves, LoadTable(TEXT("Unlockable"), TEXT("DT_UnlockableItemParam")), LoadTable(TEXT("AOn"), TEXT("DT_AOnTable")) };
+	for (const FAnimTableFields& Fields : AnimTables)
+	{
+		UDataTable* Table = LoadTable(TEXT("Animation/New"), FString(Fields.Table) + TEXT("_New"));
+		uint8* const* Data = Table && Table->GetRowStruct() ? Table->GetRowMap().Find(Row) : nullptr;
+		if (Data && MontagesIn(Fields, Table->GetRowStruct(), *Data).ContainsByPredicate([&SetFolder](const FString& Montage) { return Montage.StartsWith(SetFolder + TEXT("/")); }))
+		{
+			Plan.AddRow(Table, Row);
+			Plan.Composites.Add(LoadTable(TEXT("Animation"), Fields.Table));
+		}
+	}
+	int64 UnlockId = 0;
+	uint8* const* Move = MovesNew && MovesNew->GetRowStruct() ? MovesNew->GetRowMap().Find(Row) : nullptr;
+	if (Move && AEWTables::GetInt(MovesNew->GetRowStruct(), *Move, TEXT("UnlockUniqueID"), UnlockId) && UnlockId > 0)
+	{
+		bool bShared = false;
+		for (const UDataTable* Table : { Moves, MovesNew })
+		{
+			for (const TPair<FName, uint8*>& Pair : Table ? Table->GetRowMap() : TMap<FName, uint8*>())
+			{
+				int64 Other = 0;
+				bShared |= Pair.Key != Row && AEWTables::GetInt(Table->GetRowStruct(), Pair.Value, TEXT("UnlockUniqueID"), Other) && Other == UnlockId;
+			}
+		}
+		if (!bShared)
+		{
+			Plan.AddRow(LoadTable(TEXT("Unlockable/New"), TEXT("DT_UnlockableItemParam_InGameMotion")), AEWTables::UnlockRowName(UnlockId));
+		}
+	}
+	Plan.AddRow(MovesNew, Row);
+	if (Damage && Damage->GetRowStruct())
+	{
+		for (const TPair<FName, uint8*>& Pair : Damage->GetRowMap())
+		{
+			if (Plan.Packages.Contains(FPackageName::ObjectPathToPackageName(PathInField(Damage->GetRowStruct(), Pair.Value, TEXT("AttackMontage")))))
+			{
+				Plan.AddRow(Damage, Pair.Key);
+			}
+		}
+	}
 }
 
 void MoveMaker::SuggestIds(int32& OutMoveId, int32& OutUnlockId)

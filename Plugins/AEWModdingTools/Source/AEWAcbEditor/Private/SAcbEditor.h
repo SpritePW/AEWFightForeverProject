@@ -54,6 +54,7 @@ private:
 	float GetPreviewGain(int32 CueIndex, int32 Slot) const;
 	void CopySelected();
 	void DeleteSelected();
+	void DeleteSheet();
 	void SetAudioSourceFromSelection();
 	void AddCueFromSource();
 	void PointSelectedAtSource();

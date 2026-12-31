@@ -1,4 +1,5 @@
 #include "AcbImportBridge.h"
+#include "AEWDelete.h"
 #include "AEWPackaging.h"
 #include "AEWModdingSettings.h"
 #include "Engine/DataTable.h"
@@ -1215,6 +1216,91 @@ bool AcbImportBridge::CopyAwbToProject(const FString& AwbFile, const FString& Aw
 		return false;
 	}
 	OutLog.Add(FString::Printf(TEXT("Copied %s to %s (%.1f MB)."), *FPaths::GetCleanFilename(AwbFile), *Dest, double(Size) / (1024.0 * 1024.0)));
+	return true;
+}
+
+bool AcbImportBridge::PlanDelete(const FString& SheetName, FSheetDelete& Plan, TArray<FString>& OutLog)
+{
+	Plan = FSheetDelete();
+	if (UAcbEditorSettings::IsGameSheet(SheetName))
+	{
+		OutLog.Add(FString::Printf(TEXT("ERROR: %s is the game's own cue sheet, so it isn't deleted."), *SheetName));
+		return false;
+	}
+	Plan.Folder = FindCueSheetFolder(SheetName);
+	const USoundAtomCueSheet* Sheet = Plan.Folder.IsEmpty() ? nullptr
+		: LoadObject<USoundAtomCueSheet>(nullptr, *(Plan.Folder / SheetName + TEXT(".") + SheetName), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!Sheet || !Plan.Folder.StartsWith(TEXT("/Game/")))
+	{
+		OutLog.Add(FString::Printf(TEXT("ERROR: %s isn't in this project, so there is nothing to delete."), *SheetName));
+		return false;
+	}
+	Plan.Name = Sheet->GetName();
+	Plan.Packages.Add(Sheet->GetOutermost()->GetName());
+	TArray<FAssetData> Assets;
+	FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get().GetAssetsByPath(FName(*Plan.Folder), Assets, false);
+	for (const FAssetData& Asset : Assets)
+	{
+		const USoundAtomCue* Cue = Asset.AssetClass == USoundAtomCue::StaticClass()->GetFName() ? Cast<USoundAtomCue>(Asset.GetAsset()) : nullptr;
+		if (Cue && Cue->CueSheet == Sheet)
+		{
+			Plan.Cues.Add(Cue->GetName());
+			Plan.Packages.AddUnique(Asset.PackageName.ToString());
+		}
+	}
+	const FString Label = Plan.Folder / (TEXT("PAL_") + Plan.Name);
+	if (FPackageName::DoesPackageExist(Label))
+	{
+		Plan.Packages.Add(Label);
+	}
+	if (AEWDelete::IsEssential(Plan.Packages))
+	{
+		OutLog.Add(FString::Printf(TEXT("ERROR: %s is part of Essentials, so it isn't deleted."), *Plan.Name));
+		return false;
+	}
+	const FString Awb = FPaths::ProjectContentDir() / GetDefault<UAcbEditorSettings>()->AwbDirectory / Plan.Name + TEXT(".awb");
+	if (FPaths::FileExists(Awb))
+	{
+		Plan.AwbFile = Awb;
+	}
+	Plan.UsedBy = AEWDelete::UsersOf(Plan.Packages, {}, true);
+	return true;
+}
+
+bool AcbImportBridge::DeleteSheet(const FSheetDelete& Plan, TArray<FString>& OutLog)
+{
+	TArray<UPackage*> ToSave;
+	UpdateDataTables(Plan.Folder, {}, Plan.Cues, true, ToSave, OutLog);
+	if (ToSave.Num() > 0)
+	{
+		AcbTableRows::RefreshComposites(ToSave);
+		TArray<UObject*> Tables;
+		for (UPackage* Package : TArray<UPackage*>(ToSave))
+		{
+			if (UDataTable* Table = FindObject<UDataTable>(Package, *FPackageName::GetShortName(Package->GetName())))
+			{
+				Tables.Add(Table);
+			}
+		}
+		AEWPackaging::LabelSharedTables(Tables, ToSave, &OutLog);
+		if (!UEditorLoadingAndSavingUtils::SavePackages(ToSave, true))
+		{
+			OutLog.Add(TEXT("warning: some tables couldn't be saved. Save them from the Content Browser."));
+		}
+	}
+	TArray<FString> Left;
+	const int32 Deleted = AEWDelete::DeletePackages(Plan.Packages, Left);
+	OutLog.Add(FString::Printf(TEXT("Deleted %d of %d assets."), Deleted, Plan.Packages.Num()));
+	if (Left.Num() > 0)
+	{
+		OutLog.Add(TEXT("ERROR: these are still there. Delete them in the Content Browser:") + AEWDelete::ListOf(Left, 30));
+		return false;
+	}
+	if (!Plan.AwbFile.IsEmpty() && !IFileManager::Get().Delete(*Plan.AwbFile, false, true))
+	{
+		OutLog.Add(TEXT("warning: could not delete ") + Plan.AwbFile);
+	}
+	EnsureAwbPakRule(GetDefault<UAcbEditorSettings>()->AwbDirectory, Plan.Name, FString(), OutLog);
 	return true;
 }
 

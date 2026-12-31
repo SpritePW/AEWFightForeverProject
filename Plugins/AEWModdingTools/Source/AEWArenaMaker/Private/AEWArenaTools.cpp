@@ -1,5 +1,7 @@
 #include "AEWArenaTools.h"
 #include "AEWArenaMakerSettings.h"
+#include "AEWDelete.h"
+#include "AEWDummies.h"
 #include "AEWTableUtils.h"
 #include "AEWToolUI.h"
 #include "AEWPackaging.h"
@@ -24,6 +26,7 @@
 #include "Blueprint/BlueprintSupport.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Serialization/ArchiveReplaceObjectRef.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectHash.h"
 #include "EngineUtils.h"
 #include "Components/ChildActorComponent.h"
@@ -34,6 +37,7 @@
 #include "StaticMeshResources.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Engine/SkeletalMesh.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -788,6 +792,100 @@ bool UAEWArenaTools::ReadArena(const FString& Level, int32& OutArenaId, FString&
 	return true;
 }
 
+bool UAEWArenaTools::ReadArenaPictures(const FString& Level, FString& OutThumbnail, FString& OutBackground)
+{
+	UDataTable* NewRows = LoadSetting<UDataTable>(Settings()->ArenaNewTable);
+	FName RowName;
+	const uint8* Row = OwnArenaRow(NewRows, Level, RowName);
+	if (!Row)
+	{
+		return false;
+	}
+	OutThumbnail = AEWTables::GetPath(NewRows->GetRowStruct(), Row, TEXT("Thumbnail"));
+	OutBackground = AEWTables::GetPath(NewRows->GetRowStruct(), Row, TEXT("Screenshot"));
+	return true;
+}
+
+bool UAEWArenaTools::SetArenaPictures(const FString& Level, const FString& Thumbnail, const FString& Background)
+{
+	UDataTable* Table = nullptr;
+	UDataTable* NewRows = nullptr;
+	FName RowName;
+	uint8* Row = PrepareArenaTables(Table, NewRows) ? OwnArenaRow(NewRows, Level, RowName) : nullptr;
+	if (!Row)
+	{
+		UE_LOG(LogAEWArena, Error, TEXT("%s has no arena row of its own"), *Level);
+		return false;
+	}
+	const UScriptStruct* RS = NewRows->GetRowStruct();
+	TArray<UPackage*> ToSave = { NewRows->GetOutermost(), Table->GetOutermost() };
+	TArray<UObject*> Own;
+	bool bChanged = false;
+	bool bOk = true;
+	const TPair<const TCHAR*, FString> Pictures[] = {
+		TPair<const TCHAR*, FString>(TEXT("Thumbnail"), Thumbnail),
+		TPair<const TCHAR*, FString>(TEXT("Screenshot"), Background) };
+	for (const TPair<const TCHAR*, FString>& Picture : Pictures)
+	{
+		if (Picture.Value.IsEmpty() || Picture.Value == AEWTables::GetPath(RS, Row, Picture.Key))
+		{
+			continue;
+		}
+		UTexture2D* Texture = LoadObject<UTexture2D>(nullptr, *Picture.Value, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		if (!Texture)
+		{
+			UE_LOG(LogAEWArena, Error, TEXT("picture not found: %s"), *Picture.Value);
+			bOk = false;
+			continue;
+		}
+		NewRows->Modify();
+		FString Error;
+		if (!AEWTables::SetByText(RS, Row, Picture.Key, Texture->GetPathName(), Error))
+		{
+			UE_LOG(LogAEWArena, Error, TEXT("%s"), *Error);
+			bOk = false;
+			continue;
+		}
+		bChanged = true;
+		UPackage* Package = Texture->GetOutermost();
+		if (!Package->HasAnyPackageFlags(PKG_FilterEditorOnly) && !AEWDummies::IsDummy(Package->GetName()))
+		{
+			Own.AddUnique(Texture);
+			if (Package->IsDirty())
+			{
+				ToSave.AddUnique(Package);
+			}
+		}
+		UE_LOG(LogAEWArena, Log, TEXT("arena %s: %s is now %s"), *RowName.ToString(), Picture.Key, *Texture->GetName());
+	}
+	if (!bChanged)
+	{
+		return bOk;
+	}
+	if (Own.Num() > 0)
+	{
+		const FString Map = ToLevelPath(Level);
+		const FString LabelPackage = FPackageName::GetLongPackagePath(Map) + TEXT("/PAL_") + ShortLevel(Level);
+		if (UPrimaryAssetLabel* Label = Map.IsEmpty() ? nullptr : LoadObject<UPrimaryAssetLabel>(nullptr, *AEWPaths::ObjectPath(LabelPackage), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		{
+			TArray<FString> PackagingLog;
+			AEWPackaging::UpdateLabel(LabelPackage, Label->Rules.ChunkId, Own, Label->bLabelAssetsInMyDirectory, Label->Rules.bApplyRecursively, ToSave, &PackagingLog);
+			for (const FString& Line : PackagingLog)
+			{
+				UE_LOG(LogAEWArena, Log, TEXT("%s"), *Line);
+			}
+		}
+		else
+		{
+			UE_LOG(LogAEWArena, Warning, TEXT("the arena has no label (%s), so its pictures won't be packaged"), *LabelPackage);
+		}
+	}
+	NewRows->MarkPackageDirty();
+	RefreshComposite(Table);
+	UEditorLoadingAndSavingUtils::SavePackages(ToSave, false);
+	return bOk;
+}
+
 bool UAEWArenaTools::SetArenaDisplayName(const FString& Level, const FString& DisplayName)
 {
 	const UAEWArenaMakerSettings* S = Settings();
@@ -1063,6 +1161,50 @@ TArray<FString> UAEWArenaTools::FindTemplates(const FString& RootPath)
 		Out.Append(Mods);
 	}
 	return Out;
+}
+
+TArray<FString> UAEWArenaTools::RingTemplates()
+{
+	const FString Root = NormDir(Settings()->TemplateRoot.Path);
+	TArray<FString> Out = FindTemplates();
+	Out.RemoveAll([&Root](const FString& Map) { return !IsUnder(FPackageName::GetLongPackagePath(Map), Root); });
+	return Out;
+}
+
+bool UAEWArenaTools::UseTemplateRing(const FString& TemplateMap)
+{
+	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	if (!World || GEditor->PlayWorld || !ArenaHasRing())
+	{
+		UE_LOG(LogAEWArena, Error, TEXT("open an arena with a ring first"));
+		return false;
+	}
+	const FString Package = FPackageName::ObjectPathToPackageName(TemplateMap);
+	if (Package == World->GetOutermost()->GetName())
+	{
+		UE_LOG(LogAEWArena, Error, TEXT("%s is the arena that is open; pick another template"), *Package);
+		return false;
+	}
+	const bool bWasLoaded = FindPackage(nullptr, *Package) != nullptr;
+	TMap<FName, UClass*> Parts;
+	const bool bFound = ReadRingParts(LoadWorld(Package), Parts);
+	TArray<TStrongObjectPtr<UClass>> Keep;
+	for (const TPair<FName, UClass*>& Part : Parts)
+	{
+		Keep.Emplace(Part.Value);
+	}
+	if (!bWasLoaded)
+	{
+		UnloadMaps({ Package });
+	}
+	if (!bFound)
+	{
+		UE_LOG(LogAEWArena, Error, TEXT("no ring found in %s"), *Package);
+		return false;
+	}
+	const int32 Made = MakeArenaRings(true, true, &Parts);
+	UE_LOG(LogAEWArena, Log, TEXT("%s: ring of %s, %d parts, %d shapes"), *World->GetName(), *FPackageName::GetShortName(Package), Parts.Num(), Made);
+	return Made > 0;
 }
 
 FString UAEWArenaTools::CreateArenaFromTemplate(const FString& TemplateMap, const FString& DestFolder, const FString& InName,
@@ -1497,6 +1639,77 @@ namespace
 		Enum->MarkPackageDirty();
 	}
 
+	void UpdateArenaSwapIds(const TSet<int64>& Removed, const TMap<int64, int64>& Moves, TArray<UPackage*>& ToSave)
+	{
+		UDataTable* Composite = nullptr;
+		UDataTable* Original = nullptr;
+		UDataTable* Swaps = nullptr;
+		if (!AEWTables::GetArenaSwapTables(Composite, Original, Swaps))
+		{
+			return;
+		}
+		const FMapProperty* Map = AEWTables::GetArenaMap(Swaps->GetRowStruct());
+		if (!Map || !CastField<FIntProperty>(Map->ValueProp))
+		{
+			return;
+		}
+		int32 Changed = 0;
+		TArray<FName> Empty;
+		for (const TPair<FName, uint8*>& R : Swaps->GetRowMap())
+		{
+			FScriptMapHelper Helper(Map, Map->ContainerPtrToValuePtr<void>(R.Value));
+			TArray<TPair<uint8, int32>> Moved;
+			int32 Taken = 0;
+			for (int32 i = Helper.GetMaxIndex() - 1; i >= 0; --i)
+			{
+				if (!Helper.IsValidIndex(i))
+				{
+					continue;
+				}
+				const int64 Id = *Helper.GetKeyPtr(i);
+				const int64* To = Moves.Find(Id);
+				if (!To && !Removed.Contains(Id))
+				{
+					continue;
+				}
+				if (To)
+				{
+					Moved.Emplace(static_cast<uint8>(*To), *reinterpret_cast<const int32*>(Helper.GetValuePtr(i)));
+				}
+				Helper.RemoveAt(i);
+				++Taken;
+			}
+			if (Taken == 0)
+			{
+				continue;
+			}
+			++Changed;
+			Helper.Rehash();
+			for (const TPair<uint8, int32>& Pair : Moved)
+			{
+				Helper.AddPair(&Pair.Key, &Pair.Value);
+			}
+			if (AEWTables::FilterArenaMap(Map, R.Value, [](int64) { return true; }) == 0)
+			{
+				Empty.Add(R.Key);
+			}
+		}
+		if (Changed == 0)
+		{
+			return;
+		}
+		for (const FName& Row : Empty)
+		{
+			FDataTableEditorUtils::RemoveRow(Swaps, Row);
+		}
+		Swaps->HandleDataTableChanged();
+		Swaps->MarkPackageDirty();
+		AEWTables::RefreshComposite(Composite);
+		ToSave.AddUnique(Swaps->GetOutermost());
+		ToSave.AddUnique(Composite->GetOutermost());
+		UE_LOG(LogAEWArena, Log, TEXT("%s: entrance swaps updated in %d row(s)"), *Swaps->GetName(), Changed);
+	}
+
 	void LeaveMapsOf(const FString& Dir)
 	{
 		if (GEditor && GEditor->GetEditorWorldContext().World())
@@ -1688,6 +1901,14 @@ namespace
 		if (UPrimaryAssetLabel* Label = LoadObject<UPrimaryAssetLabel>(nullptr, *AEWPaths::ObjectPath(LabelPkg), nullptr, LOAD_NoWarn | LOAD_Quiet))
 		{
 			Label->Modify();
+			for (const TSoftObjectPtr<UObject>& Listed : Label->ExplicitAssets)
+			{
+				const FAssetData Asset = AEWToolUI::FindAsset(Listed.ToSoftObjectPath().ToString());
+				if (UTexture2D* Picture = Asset.AssetClass == UTexture2D::StaticClass()->GetFName() ? Cast<UTexture2D>(Asset.GetAsset()) : nullptr)
+				{
+					MapObjects.AddUnique(Picture);
+				}
+			}
 			Label->ExplicitAssets.Reset();
 			MapObjects.Append(UAEWArenaTools::RingPresetsOf(NewLevel));
 			TArray<FString> PackagingLog;
@@ -1868,6 +2089,7 @@ namespace
 		}
 
 		RebuildEnum(Enum, Removed, Moves);
+		UpdateArenaSwapIds(Removed, Moves, ToSave);
 		ToSave.AddUnique(Enum->GetOutermost());
 		NewRows->MarkPackageDirty();
 		RefreshComposite(Table);
@@ -2213,6 +2435,154 @@ bool UAEWArenaTools::UnregisterArena(int32 ArenaId, bool bRenumber)
 		return false;
 	}
 	return ApplyArenaChanges({ Row }, bRenumber) > 0;
+}
+
+namespace
+{
+	bool LeaveDeletedMaps(const TArray<FString>& Packages)
+	{
+		UWorld* World = GEditor->GetEditorWorldContext().World();
+		if (!World)
+		{
+			return true;
+		}
+		bool bOpen = Packages.Contains(World->GetOutermost()->GetName());
+		bool bSave = !bOpen && World->GetOutermost()->IsDirty();
+		for (ULevel* Level : World->GetLevels())
+		{
+			if (!Level)
+			{
+				continue;
+			}
+			const bool bDeleted = Packages.Contains(Level->GetOutermost()->GetName());
+			bOpen |= bDeleted;
+			bSave |= !bDeleted && Level->GetOutermost()->IsDirty();
+		}
+		return !bOpen || UEditorLoadingAndSavingUtils::NewBlankMap(bSave) != nullptr;
+	}
+}
+
+bool UAEWArenaTools::PlanDeleteArena(const FString& Level, FAEWArenaDeletePlan& Plan)
+{
+	Plan = FAEWArenaDeletePlan();
+	UDataTable* NewRows = LoadSetting<UDataTable>(Settings()->ArenaNewTable);
+	FName RowName;
+	const uint8* Row = OwnArenaRow(NewRows, Level, RowName);
+	if (!Row)
+	{
+		UE_LOG(LogAEWArena, Error, TEXT("%s has no arena row of its own, so it can't be deleted here"), *Level);
+		return false;
+	}
+	const UScriptStruct* RS = NewRows->GetRowStruct();
+	Plan.ArenaId = FCString::Atoi(*RowName.ToString());
+	Plan.DisplayName = AEWTables::GetString(RS, Row, TEXT("ArenaName"));
+	Plan.Map = ToLevelPath(GetNameField(RS, Row, TEXT("LevelName")).ToString());
+	Plan.Map.Split(TEXT("."), &Plan.Map, nullptr);
+	if (Plan.Map.IsEmpty())
+	{
+		Plan.Map = Level;
+	}
+	const FString Short = ShortLevel(Level);
+
+	IAssetRegistry& AR = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
+	if (Plan.Map.StartsWith(TEXT("/Game/")))
+	{
+		Plan.Folder = FPackageName::GetLongPackagePath(Plan.Map);
+		TArray<FString> OtherLevels;
+		Plan.bWholeFolder = FPackageName::GetShortName(Plan.Folder) == Short && !IsUnder(Plan.Folder, NormDir(Settings()->TemplateRoot.Path));
+		for (const FString& Other : GetArenaLevelNames())
+		{
+			if (ShortLevel(Other) != Short)
+			{
+				OtherLevels.Add(ShortLevel(Other));
+				Plan.bWholeFolder = Plan.bWholeFolder && !IsUnder(Other, Plan.Folder);
+			}
+		}
+		TArray<FAssetData> Assets;
+		AR.GetAssetsByPath(FName(*Plan.Folder), Assets, Plan.bWholeFolder);
+		for (const FAssetData& Asset : Assets)
+		{
+			const FString Name = Asset.AssetName.ToString();
+			const bool bOther = OtherLevels.ContainsByPredicate([&Name, &Short](const FString& Other)
+			{
+				return Other.Len() > Short.Len() && StartsWithLevel(Name, Other);
+			});
+			if (Plan.bWholeFolder || Name == TEXT("PAL_") + Short || (StartsWithLevel(Name, Short) && !bOther))
+			{
+				Plan.Packages.AddUnique(Asset.PackageName.ToString());
+			}
+		}
+	}
+
+	const TSet<FName> Existing = ExistingWorldNames();
+	TArray<FAssetData> Presets;
+	AR.GetAssetsByPath(FName(*RingPresetFolder()), Presets, true);
+	for (const FAssetData& Preset : Presets)
+	{
+		const FString Name = Preset.AssetName.ToString();
+		if (!Name.StartsWith(TEXT("RSP_")))
+		{
+			continue;
+		}
+		const FString For = Name.Mid(4);
+		const FString PresetLevel = Existing.Contains(FName(*For)) ? For : RingPresetLevel(Name).ToString();
+		if (For != Short && PresetLevel != Short)
+		{
+			FString Parent;
+			Preset.GetTagValue(FBlueprintTags::ParentClassPath, Parent);
+			Parent = FPackageName::ObjectPathToPackageName(FPackageName::ExportTextPathToObjectPath(Parent));
+			if (!Plan.Packages.Contains(Parent))
+			{
+				continue;
+			}
+			Plan.RingArenas.AddUnique(PresetLevel);
+		}
+		Plan.Packages.AddUnique(Preset.PackageName.ToString());
+	}
+
+	if (AEWDelete::IsEssential(Plan.Packages))
+	{
+		UE_LOG(LogAEWArena, Error, TEXT("%s is part of Essentials, so it isn't deleted"), *Short);
+		return false;
+	}
+	Plan.UsedBy = AEWDelete::UsersOf(Plan.Packages);
+	return true;
+}
+
+bool UAEWArenaTools::DeleteArena(const FAEWArenaDeletePlan& Plan)
+{
+	if (GArenaBusy || !GEditor || GEditor->PlayWorld)
+	{
+		UE_LOG(LogAEWArena, Error, TEXT("stop playing first, then delete the arena"));
+		return false;
+	}
+	FName RowName;
+	if (!OwnArenaRow(LoadSetting<UDataTable>(Settings()->ArenaNewTable), Plan.Map, RowName) || FCString::Atoi(*RowName.ToString()) != Plan.ArenaId)
+	{
+		UE_LOG(LogAEWArena, Error, TEXT("arena %d has changed, nothing was deleted"), Plan.ArenaId);
+		return false;
+	}
+	TGuardValue<bool> Busy(GArenaBusy, true);
+	if (!LeaveDeletedMaps(Plan.Packages))
+	{
+		UE_LOG(LogAEWArena, Error, TEXT("the open map couldn't be closed, nothing was deleted"));
+		return false;
+	}
+
+	TArray<FString> Left;
+	const int32 Deleted = AEWDelete::DeletePackages(Plan.Packages, Left);
+	UE_LOG(LogAEWArena, Log, TEXT("deleted %d of %d assets"), Deleted, Plan.Packages.Num());
+	if (Left.Num() > 0)
+	{
+		UE_LOG(LogAEWArena, Warning, TEXT("not deleted:%s"), *AEWDelete::ListOf(Left, 30));
+		UE_LOG(LogAEWArena, Error, TEXT("not every asset could be deleted, so the arena stays in the list. Restart the editor and delete it again."));
+		return false;
+	}
+	if (Plan.bWholeFolder)
+	{
+		RemoveEmptyFolder(Plan.Folder);
+	}
+	return ApplyArenaChanges({ RowName }, Settings()->bRenumberOnDelete) > 0;
 }
 
 void UAEWArenaTools::OpenDialog()

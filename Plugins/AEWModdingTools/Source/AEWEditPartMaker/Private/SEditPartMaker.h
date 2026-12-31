@@ -33,6 +33,7 @@ private:
 	void ImportOldMods();
 	void ImportNewModel();
 	void DeleteSelected();
+	void MatchSelected();
 	void ShowRequest();
 	void AddLog(const FString& Line);
 	void OnSettingsChanged(UObject* Settings, FPropertyChangedEvent& Event);

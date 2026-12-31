@@ -7,6 +7,7 @@ class UAnimSequence;
 class UAnimSequenceBase;
 class UPackage;
 struct FAnimNotifyEvent;
+struct FAEWDeletePlan;
 
 namespace EMoveRole
 {
@@ -138,6 +139,10 @@ namespace MoveMaker
 	bool AddSound(UAnimSequence* Sequence, const FString& Sound, float Time, TArray<FString>& Log);
 
 	int32 GiveNotifies(UAnimMontage* Target, const FString& SourceName, float SourceImpact, float TargetImpact, TArray<FString>& Log);
+
+	TSet<FString> MontagesOfOthers(int32 Id);
+
+	void PlanRows(int32 Id, const FString& SetFolder, FAEWDeletePlan& Plan);
 
 	void SuggestIds(int32& OutMoveId, int32& OutUnlockId);
 

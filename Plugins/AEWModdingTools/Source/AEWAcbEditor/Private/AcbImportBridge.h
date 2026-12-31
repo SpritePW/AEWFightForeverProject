@@ -35,6 +35,19 @@ namespace AcbImportBridge
 	bool SyncAwbPakRule(const FString& SheetPackageName, TArray<FString>& OutLog);
 	int32 SyncAllAwbPakRules(TArray<FString>& OutLog);
 
+	struct FSheetDelete
+	{
+		FString Name;
+		FString Folder;
+		TArray<FString> Packages;
+		TArray<FString> Cues;
+		TArray<FString> UsedBy;
+		FString AwbFile;
+	};
+
+	bool PlanDelete(const FString& SheetName, FSheetDelete& OutPlan, TArray<FString>& OutLog);
+	bool DeleteSheet(const FSheetDelete& Plan, TArray<FString>& OutLog);
+
 	FString FindCueSheetFolder(const FString& CueSheetName);
 
 	bool EnsureStagedForPackaging(const FString& ContentRelativeDir, TArray<FString>& OutLog);

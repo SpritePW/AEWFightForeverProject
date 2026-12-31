@@ -15,6 +15,8 @@ public class AEWAnimImporter : ModuleRules
 			"InputCore",
 			"EditorStyle",
 			"UnrealEd",
+			"RenderCore",
+			"RHI",
 			"ToolMenus",
 			"PropertyEditor",
 			"AssetRegistry",

@@ -1,5 +1,6 @@
 #include "AnimImporterCore.h"
 #include "AnimImporterSettings.h"
+#include "AEWDelete.h"
 #include "AEWPackaging.h"
 #include "MoveMaker.h"
 
@@ -790,6 +791,93 @@ TArray<FMoveSound> AnimImporter::CopiedSounds(const FAnimEdit& Edit, const FAnim
 			Frame < 0 ? -1.f : float(Frame) / FpsOf(Montage), Sequence->SequenceLength, FpsOf(Montage)));
 	}
 	return Out;
+}
+
+bool AnimImporter::PlanDelete(const FAnimEdit& Edit, FAEWDeletePlan& Plan, TArray<FString>& Log)
+{
+	Plan = FAEWDeletePlan();
+	const FString Folder = FolderFor(Edit.Before);
+	const FString Label = LabelFor(Edit.Before);
+	const TSet<FString> Others = MoveMaker::MontagesOfOthers(Edit.MoveId);
+	TArray<FString> Sequences;
+	TArray<FString> Kept;
+	for (const TWeakObjectPtr<UAnimMontage>& Weak : Edit.Montages)
+	{
+		const UAnimMontage* Montage = Weak.Get();
+		const FString Package = Montage ? Montage->GetOutermost()->GetName() : FString();
+		if (!Package.StartsWith(Folder + TEXT("/")))
+		{
+			continue;
+		}
+		if (Others.Contains(Package))
+		{
+			Kept.AddUnique(Package);
+			continue;
+		}
+		Plan.Packages.AddUnique(Package);
+		for (const FSlotAnimationTrack& Slot : Montage->SlotAnimTracks)
+		{
+			for (const FAnimSegment& Segment : Slot.AnimTrack.AnimSegments)
+			{
+				const FString Sequence = Segment.AnimReference ? Segment.AnimReference->GetOutermost()->GetName() : FString();
+				if (Sequence.StartsWith(Folder + TEXT("/")))
+				{
+					Sequences.AddUnique(Sequence);
+				}
+			}
+		}
+	}
+	for (const FString& Sequence : Sequences)
+	{
+		const bool bUsed = AEWDelete::UsersOf({ Sequence }).ContainsByPredicate([&Plan, &Label](const FString& User) { return User != Label && !Plan.Packages.Contains(User); });
+		(bUsed ? Kept : Plan.Packages).AddUnique(Sequence);
+	}
+	if (Edit.MoveId > 0)
+	{
+		Plan.What = FString::Printf(TEXT("move %d, %s"), Edit.MoveId, *Edit.Before.MoveName);
+		MoveMaker::PlanRows(Edit.MoveId, Folder, Plan);
+		Plan.Notes.Add(TEXT("Wrestlers who have this move need another one."));
+	}
+	else
+	{
+		Plan.What = Plan.Packages.Num() > 0 ? TEXT("the animation ") + FPackageName::GetShortName(Plan.Packages[0]) : TEXT("this animation");
+	}
+	if (Plan.Packages.Num() == 0 && Plan.Rows.Num() == 0)
+	{
+		Log.Add(TEXT("ERROR: nothing to delete, its assets are gone or another move uses them."));
+		return false;
+	}
+	if (Kept.Num() > 0)
+	{
+		Plan.Notes.Add(TEXT("These stay, something else uses them:") + AEWDelete::ListOf(Kept));
+	}
+
+	TArray<FString> InSet;
+	AEWDelete::AssetsIn(Folder, InSet);
+	const int32 Rest = InSet.FilterByPredicate([&Plan, &Label](const FString& Package) { return Package != Label && !Plan.Packages.Contains(Package); }).Num();
+	if (Rest == 0 && FPackageName::DoesPackageExist(Label))
+	{
+		Plan.Folder = Folder;
+		Plan.Packages.AddUnique(Label);
+	}
+	else
+	{
+		Plan.KeptLabel = Label;
+		Plan.Notes.Add(FString::Printf(TEXT("The other %d asset(s) of the set %s stay."), Rest, *Edit.Before.SetName));
+	}
+	if (AEWDelete::IsEssential(Plan) || AEWDelete::IsEssential(TArray<FString>{ Label }))
+	{
+		Log.Add(FString::Printf(TEXT("ERROR: the set %s is part of Essentials, so nothing is deleted."), *Edit.Before.SetName));
+		return false;
+	}
+	TArray<UDataTable*> Tables = Plan.Composites;
+	for (const TPair<UDataTable*, FName>& Row : Plan.Rows)
+	{
+		Tables.AddUnique(Row.Key);
+	}
+	Plan.UsedBy = AEWDelete::UsersOf(Plan.Packages, Tables);
+	Plan.UsedBy.Remove(Label);
+	return true;
 }
 
 bool AnimImporter::Read(const FAssetData& Asset, FAnimEdit& Edit, FAnimImportRequest& Request, TArray<FString>& Log)

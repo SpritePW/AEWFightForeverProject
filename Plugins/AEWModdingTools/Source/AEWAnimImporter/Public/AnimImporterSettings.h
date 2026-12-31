@@ -17,6 +17,12 @@ public:
 	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (AllowedClasses = "Skeleton"))
 	FSoftObjectPath Skeleton;
 
+	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (AllowedClasses = "SkeletalMesh", DisplayName = "Preview Model", ToolTip = "Wrestler shown in the preview. Must use the skeleton above."))
+	FSoftObjectPath PreviewModel;
+
+	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (AllowedClasses = "SkeletalMesh", DisplayName = "Preview Opponent", ToolTip = "Opponent shown in the preview. Must use the skeleton above."))
+	FSoftObjectPath PreviewOpponent;
+
 	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (ContentDir, ToolTip = "Where the sets go."))
 	FDirectoryPath OutputFolder;
 

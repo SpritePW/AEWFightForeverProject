@@ -7,6 +7,7 @@
 class UAnimMontage;
 class UObject;
 struct FAssetData;
+struct FAEWDeletePlan;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogAEWAnimImporter, Log, All);
 
@@ -64,6 +65,8 @@ namespace AnimImporter
 	TArray<FMoveSound> CopiedSounds(const FAnimEdit& Edit, const FAnimImportRequest& Request);
 
 	bool Save(const FAnimEdit& Edit, const FAnimImportRequest& Request, bool bFilesPicked, TArray<FString>& Log);
+
+	bool PlanDelete(const FAnimEdit& Edit, FAEWDeletePlan& OutPlan, TArray<FString>& Log);
 
 	FString FolderFor(const FAnimImportRequest& Request);
 

@@ -5,6 +5,7 @@
 #include "Widgets/Docking/SDockTab.h"
 #include "AEWArenaTools.h"
 #include "AEWArenaMakerSettings.h"
+#include "AEWGameLook.h"
 #include "AssetRegistryModule.h"
 #include "Containers/Ticker.h"
 #include "Editor.h"
@@ -43,6 +44,7 @@ public:
 		SaveHandle = FEditorDelegates::PostSaveWorld.AddRaw(this, &FAEWArenaMakerModule::OnPostSaveWorld);
 		OpenedHandle = FEditorDelegates::OnMapOpened.AddRaw(this, &FAEWArenaMakerModule::OnMapOpened);
 		UAEWArenaTools::RegisterRingTypeLookHooks();
+		AEWGameLook::Startup();
 		if (!IsRunningCommandlet() && !GetDefault<UAEWArenaMakerSettings>()->bExistingArenasConverted)
 		{
 			PassTickHandle = FTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FAEWArenaMakerModule::ProcessPass), 2.f);
@@ -53,6 +55,7 @@ public:
 	{
 		FEditorDelegates::PostSaveWorld.Remove(SaveHandle);
 		FEditorDelegates::OnMapOpened.Remove(OpenedHandle);
+		AEWGameLook::Shutdown();
 		UAEWArenaTools::UnregisterRingTypeLookHooks();
 		if (PassTickHandle.IsValid())
 		{

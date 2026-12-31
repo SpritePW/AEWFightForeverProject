@@ -37,6 +37,7 @@
 #include "Widgets/Views/SHeaderRow.h"
 #include "Widgets/Views/STableRow.h"
 
+#include "AEWDelete.h"
 #include "AEWPackaging.h"
 #include "AEWTableUtils.h"
 #include "AEWToolUI.h"
@@ -162,7 +163,10 @@ void SAcbEditor::Construct(const FArguments& InArgs)
 		AEWToolUI::MakeButton(LOCTEXT("Open", "Open file..."), LOCTEXT("OpenTip", "Open an .acb or a cue sheet .uasset."), [this]() { OnOpenClicked(); }) };
 	Window.Actions = {
 		AEWToolUI::MakePrimaryButton(LOCTEXT("Save", "Save"), LOCTEXT("SaveTip", "Write the .acb/.awb and import it if Import after save is on."),
-			[this]() { OnSaveClicked(GetDefault<UAcbEditorSettings>()->bImportAfterSave); }, Enabled(IsOpen)) };
+			[this]() { OnSaveClicked(GetDefault<UAcbEditorSettings>()->bImportAfterSave); }, Enabled(IsOpen)),
+		AEWToolUI::ShowIf([this]() { return Session.IsOpen() && !UAcbEditorSettings::IsGameSheet(Session.GetCueSheetName()); },
+			AEWToolUI::MakeDangerButton(LOCTEXT("DeleteSheet", "Delete sheet..."), LOCTEXT("DeleteSheetTip", "Delete this cue sheet from the project with its cues and their table rows."),
+				[this]() { DeleteSheet(); })) };
 	Window.Maintenance = {
 		AEWToolUI::MakeButton(LOCTEXT("Reload", "Reload"), LOCTEXT("ReloadTip", "Discard changes and reload."), [this]() { OnReloadClicked(); }, Enabled(IsOpen)) };
 	Window.Status = TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateLambda([this]() { return FText::FromString(Session.Describe()); }));
@@ -2138,6 +2142,57 @@ void SAcbEditor::DeleteSelected()
 		}
 	}
 	Report(bOk, bOk ? TEXT("Deleted ") + FString::Join(Names, TEXT(", ")) : Error);
+}
+
+void SAcbEditor::DeleteSheet()
+{
+	TArray<FString> Log;
+	AcbImportBridge::FSheetDelete Plan;
+	if (!AcbImportBridge::PlanDelete(Session.GetCueSheetName(), Plan, Log))
+	{
+		AddLogLines(Log);
+		return;
+	}
+	const FString Source = Session.GetAcbPath();
+	const bool bKeepsSource = Source.EndsWith(TEXT(".acb"));
+	FString Message = FString::Printf(TEXT("Delete the cue sheet %s with its %d cue(s)?\n\nIt is taken out of %s. Rows with only these sounds go, the others lose them. Rows that replaced a game sound get the game's back."),
+		*Plan.Name, Plan.Cues.Num(), *Plan.Folder);
+	if (!Plan.AwbFile.IsEmpty())
+	{
+		Message += TEXT("\n\nIts .awb goes too:\n") + Plan.AwbFile;
+	}
+	if (Plan.UsedBy.Num() > 0)
+	{
+		Message += TEXT("\n\nWARNING: these use its sounds and will lose them:") + AEWDelete::ListOf(Plan.UsedBy);
+	}
+	if (bKeepsSource)
+	{
+		Message += TEXT("\n\nThis file stays:\n") + Source;
+	}
+	if (Session.Doc().IsModified())
+	{
+		Message += TEXT("\n\nYour unsaved changes are lost.");
+	}
+	if (!AEWDelete::Ask(Message))
+	{
+		return;
+	}
+	AddLog(TEXT("---- delete ") + Plan.Name);
+	StopPreview();
+	ClearPending();
+	Session.Close();
+	Session.ClearTemplate();
+	ImportFolder.Reset();
+	ChunkId = 0;
+	const bool bOk = AcbImportBridge::DeleteSheet(Plan, Log);
+	AddLogLines(Log);
+	AddLog(bOk ? TEXT("Done.") : TEXT("Failed - see the errors above."));
+	AudioSourceName.Reset();
+	Refresh();
+	LoadJukebox(FString());
+	RefreshPresets();
+	RefreshCategories();
+	RefreshSlots();
 }
 
 void SAcbEditor::SetAudioSourceFromSelection()

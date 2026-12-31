@@ -24,6 +24,12 @@ public class AEWEntranceMaker : ModuleRules
 			"LevelSequence",
 			"MovieScene",
 			"MovieSceneTracks",
+			"MovieSceneTools",
+			"Sequencer",
+			"CinematicCamera",
+			"BlueprintGraph",
+			"RenderCore",
+			"RHI",
 			"Settings",
 			"AEWModdingCore"
 		});

@@ -17,7 +17,10 @@ public:
 	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (AllowedClasses = "Skeleton", ToolTip = "The animation is imported onto this skeleton."))
 	FSoftObjectPath Skeleton;
 
-	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (AllowedClasses = "LevelSequence", DisplayName = "Template Sequence", ToolTip = "Level Sequence copied for each new entrance."))
+	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (AllowedClasses = "SkeletalMesh", DisplayName = "Preview Model", ToolTip = "Wrestler shown in the preview. Must use the skeleton above."))
+	FSoftObjectPath PreviewModel;
+
+	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (AllowedClasses = "LevelSequence", DisplayName = "Template Sequence", ToolTip = "Level Sequence copied for each new entrance. Empty = make cameras and fades."))
 	FSoftObjectPath TemplateSequence;
 
 	UPROPERTY(EditAnywhere, config, Category = "Assets", meta = (ContentDir, DisplayName = "Entrance Folder", ToolTip = "Each entrance gets its own 000_<ID> folder here."))

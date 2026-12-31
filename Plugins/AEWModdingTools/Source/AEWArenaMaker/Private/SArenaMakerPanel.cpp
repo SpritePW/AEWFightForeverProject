@@ -1,13 +1,17 @@
 #include "SArenaMakerPanel.h"
 #include "AEWArenaMakerSettings.h"
+#include "AEWDelete.h"
 #include "AEWMadeList.h"
 #include "AEWToolUI.h"
 #include "AEWPackaging.h"
 #include "AEWModdingSettings.h"
 #include "AssetRegistryModule.h"
+#include "AssetThumbnail.h"
 #include "Editor.h"
+#include "Engine/Texture2D.h"
 #include "FileHelpers.h"
 #include "HAL/PlatformTime.h"
+#include "PropertyCustomizationHelpers.h"
 
 #include "Misc/OutputDevice.h"
 #include "Styling/CoreStyle.h"
@@ -53,6 +57,7 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 {
 	const UAEWArenaMakerSettings* S = GetDefault<UAEWArenaMakerSettings>();
 	ParentFolder = S->DefaultParentFolder.Path;
+	PicturePool = MakeShareable(new FAssetThumbnailPool(8));
 
 	LogCapture = MakeShared<FArenaLogCapture>([this](const FString& Line) { LogText += Line + TEXT("\n"); });
 	GLog->AddOutputDevice(LogCapture.Get());
@@ -86,7 +91,10 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 			[this]() { IsEditing() ? SaveArena() : Create(); }),
 		AEWToolUI::ShowIf([this]() { return IsEditing(); },
 			AEWToolUI::MakeButton(LOCTEXT("OpenMap", "Open map"), LOCTEXT("OpenMapTip", "Open this arena in the level editor."), [this]() { OpenMap(); })),
-		AEWToolUI::MakeButton(LOCTEXT("RingLook", "Ring editor"), LOCTEXT("RingLookTip", "Edit the open arena's ring."), []() { UAEWArenaTools::OpenRingLook(); }) };
+		AEWToolUI::MakeButton(LOCTEXT("RingLook", "Ring editor"), LOCTEXT("RingLookTip", "Edit the open arena's ring."), []() { UAEWArenaTools::OpenRingLook(); }),
+		AEWToolUI::ShowIf([this]() { return IsEditing(); },
+			AEWToolUI::MakeDangerButton(LOCTEXT("DeleteArena", "Delete..."), LOCTEXT("DeleteArenaTip", "Delete this arena with its maps, assets, rows and unlock."),
+				[this]() { DeleteArena(); })) };
 	Window.Maintenance = {
 		AEWToolUI::MakeButton(LOCTEXT("Sync", "Clean up list..."), LOCTEXT("SyncTip", "Remove deleted arenas and renumber the rest."),
 			[this]() { UAEWArenaTools::SyncArenaList(GetDefault<UAEWArenaMakerSettings>()->bRenumberOnDelete, true); Refresh(); }) };
@@ -113,7 +121,11 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 				.Text(this, &SArenaMakerPanel::GetPreviewText)
 				.ColorAndOpacity_Lambda([this]() { return IdProblem() ? FSlateColor(FLinearColor::Red) : FSlateColor::UseSubduedForeground(); })),
 			AEWToolUI::MakeRow(LOCTEXT("Display", "Display name"), AEWToolUI::MakeTextField(&DisplayName),
-				LOCTEXT("DisplayTip", "Name in the game. Empty = same as the name.")) })) };
+				LOCTEXT("DisplayTip", "Name in the game. Empty = same as the name.")),
+			AEWToolUI::MakeRow(LOCTEXT("Thumbnail", "Thumbnail"), MakePicture(&Thumbnail),
+				LOCTEXT("ThumbnailTip", "Small picture in the arena menu. The game's are 512 x 256. Empty for a new arena = the template's.")),
+			AEWToolUI::MakeRow(LOCTEXT("Background", "Background"), MakePicture(&Background),
+				LOCTEXT("BackgroundTip", "Large picture behind the arena menu. The game's are 2048 x 2048. Empty for a new arena = the template's.")) })) };
 	Window.Advanced = AEWToolUI::MakeFields({
 			AEWToolUI::MakeRow(LOCTEXT("ArenaId", "Arena ID"),
 				AEWToolUI::EnableIf([this]() { return bRegister && !IsEditing(); }, AEWToolUI::MakeIdField(&ArenaId, [this]() { NextId = UAEWArenaTools::GetNextArenaId(); if (NextId >= 0) { ArenaId = NextId; } })),
@@ -136,6 +148,23 @@ void SArenaMakerPanel::Construct(const FArguments& InArgs)
 
 	Refresh();
 	AddLog(TEXT("Pick a template, name the arena, then Make arena. To change one, click it in the list."));
+}
+
+TSharedRef<SWidget> SArenaMakerPanel::MakePicture(FString* Target)
+{
+	return SNew(SObjectPropertyEntryBox)
+		.AllowedClass(UTexture2D::StaticClass())
+		.ObjectPath_Lambda([Target]() { return *Target; })
+		.OnObjectChanged_Lambda([Target](const FAssetData& Asset)
+		{
+			if (Asset.IsValid())
+			{
+				*Target = Asset.ObjectPath.ToString();
+			}
+		})
+		.ThumbnailPool(PicturePool)
+		.AllowClear(false)
+		.DisplayThumbnail(true);
 }
 
 void SArenaMakerPanel::OnAssetChanged(const FAssetData&)
@@ -261,6 +290,10 @@ void SArenaMakerPanel::Create()
 	if (!Result.IsEmpty())
 	{
 		ChunkId = 0;
+		if (bRegister && !(Thumbnail.IsEmpty() && Background.IsEmpty()) && !UAEWArenaTools::SetArenaPictures(Result, Thumbnail, Background))
+		{
+			AddLog(TEXT("The arena is made, but not all pictures could be set - see errors above."));
+		}
 	}
 	Refresh();
 	if (!Result.IsEmpty() && bRegister)
@@ -274,6 +307,8 @@ void SArenaMakerPanel::StartNew()
 	EditedMap.Reset();
 	Name = TEXT("MyArena");
 	DisplayName.Reset();
+	Thumbnail.Reset();
+	Background.Reset();
 	ChunkId = 0;
 	List->Select(FString());
 	if (NextId >= 0)
@@ -300,6 +335,9 @@ void SArenaMakerPanel::EditMap(const FString& Map)
 	Name = FPackageName::GetShortName(Map);
 	DisplayName = Shown;
 	ArenaId = Id;
+	Thumbnail.Reset();
+	Background.Reset();
+	UAEWArenaTools::ReadArenaPictures(Map, Thumbnail, Background);
 	ChunkId = 0;
 	List->Select(Map);
 	AddLog(TEXT("---- edit ") + Name);
@@ -309,7 +347,10 @@ void SArenaMakerPanel::SaveArena()
 {
 	AddLog(TEXT("---- save ") + Name);
 	const FString Map = EditedMap;
-	AddLog(UAEWArenaTools::SetArenaDisplayName(Map, DisplayName.TrimStartAndEnd()) ? TEXT("Done.") : TEXT("Failed - see errors above."));
+	const bool bPictures = UAEWArenaTools::SetArenaPictures(Map, Thumbnail, Background);
+	const bool bName = UAEWArenaTools::SetArenaDisplayName(Map, DisplayName.TrimStartAndEnd());
+	AddLog(bPictures && bName ? TEXT("Done.") : TEXT("Failed - see errors above."));
+	UAEWArenaTools::ReadArenaPictures(Map, Thumbnail, Background);
 	int32 Id = 0;
 	UAEWArenaTools::ReadArena(Map, Id, DisplayName);
 	Refresh(true);
@@ -325,6 +366,59 @@ void SArenaMakerPanel::OpenMap()
 	if (FEditorFileUtils::SaveDirtyPackages(true, true, false))
 	{
 		FEditorFileUtils::LoadMap(File, false, true);
+	}
+}
+
+void SArenaMakerPanel::DeleteArena()
+{
+	if (GEditor->PlayWorld || UAEWArenaTools::IsBusy())
+	{
+		AddLog(TEXT("Stop playing first, then delete the arena."));
+		return;
+	}
+	FAEWArenaDeletePlan Plan;
+	if (!UAEWArenaTools::PlanDeleteArena(EditedMap, Plan))
+	{
+		return;
+	}
+	using AEWDelete::ListOf;
+	FString Message = FString::Printf(TEXT("Delete arena %d, %s?\n\nAssets: %d\nIts arena row, enum entry, unlock and entrance swaps go too."),
+		Plan.ArenaId, *Plan.DisplayName, Plan.Packages.Num());
+	if (Plan.bWholeFolder)
+	{
+		Message += TEXT("\n\nThis folder goes with everything in it:\n") + Plan.Folder;
+	}
+	else if (Plan.Packages.Num() > 0)
+	{
+		Message += TEXT("\n\nThe folder isn't this arena's own, so only these go:") + ListOf(Plan.Packages);
+	}
+	if (Plan.RingArenas.Num() > 0)
+	{
+		Message += TEXT("\n\nThese arenas use its ring and get their own back:") + ListOf(Plan.RingArenas);
+	}
+	if (Plan.UsedBy.Num() > 0)
+	{
+		Message += TEXT("\n\nWARNING: these use its assets and will lose them:") + ListOf(Plan.UsedBy);
+	}
+	if (GetDefault<UAEWArenaMakerSettings>()->bRenumberOnDelete)
+	{
+		Message += TEXT("\n\nArenas with a higher ID are renumbered to close the gap.");
+	}
+	if (!AEWDelete::Ask(Message))
+	{
+		return;
+	}
+	AddLog(TEXT("---- delete ") + FPackageName::GetShortName(EditedMap));
+	const bool bOk = UAEWArenaTools::DeleteArena(Plan);
+	AddLog(bOk ? TEXT("Done.") : TEXT("Failed - see errors above."));
+	if (bOk)
+	{
+		EditedMap.Reset();
+	}
+	Refresh();
+	if (bOk)
+	{
+		StartNew();
 	}
 }
 
